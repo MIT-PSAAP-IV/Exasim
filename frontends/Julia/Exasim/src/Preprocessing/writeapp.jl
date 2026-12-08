@@ -38,7 +38,10 @@ if !(app.interfacetype in (0, 1))
 end
 app.problem = [app.hybrid appname app.temporalscheme app.torder app.nstage app.convStabMethod app.diffStabMethod app.rotatingFrame app.viscosityModel app.SGSmodel app.ALE app.AV app.linearsolver app.NLiter app.linearsolveriter app.GMRESrestart app.RBdim app.saveSolFreq app.saveSolOpt app.timestepOffset app.stgNmode app.saveSolBouFreq ibs1 app.dae_steps app.saveResNorm app.AVsmoothingInter app.frozenAVflag app.ppdegree app.coupledinterface app.coupledcondition app.coupledboundarycondition app.AVdistfunction app.stgchem app.uniformrefinementlevel app.interfacetype app.problem];
 app.factor = [app.time app.dae_alpha app.dae_beta app.dae_gamma app.dae_epsilon app.factor];
-app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam app.solversparam];
+# solversparam[4..5] (zero-based): optional Newton GMRES schedule (NewtonGMRESfirst, NewtonGMRESgrowth).
+ngfirst = isdefined(app, :NewtonGMRESfirst) ? app.NewtonGMRESfirst : 0;
+nggrowth = isdefined(app, :NewtonGMRESgrowth) ? app.NewtonGMRESgrowth : 0.0;
+app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam ngfirst nggrowth app.solversparam];
 
 ndims = zeros(40,1);
 ndims[1] = app.mpiprocs;  # number of processors

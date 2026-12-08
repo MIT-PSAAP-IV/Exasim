@@ -663,7 +663,8 @@ inline void pdeFinalizeDerived(PDE& pde)
         pde.stgchem, pde.uniformrefinementlevel
     );
     pde.factor       = {pde.time, pde.dae_alpha, pde.dae_beta, pde.dae_gamma, pde.dae_epsilon};
-    pde.solversparam = {pde.NewtonTol, pde.GMREStol, pde.matvectol, pde.NLparam};
+    pde.solversparam = {pde.NewtonTol, pde.GMREStol, pde.matvectol, pde.NLparam,
+                        static_cast<double>(pde.NewtonGMRESfirst), pde.NewtonGMRESgrowth};
 }
 
 inline bool useBuiltInAppMetadata(const PDE& pde)
@@ -967,6 +968,13 @@ inline PDE initializePDE(InputParams& params, int mpirank=0)
     if (params.intParams.count("GMRESiter")) {
         pde.GMRESiter = params.intParams["GMRESiter"];
     }
+    if (params.intParams.count("NewtonGMRESfirst")) {
+        pde.NewtonGMRESfirst = params.intParams["NewtonGMRESfirst"];
+    }
+    if (params.doubleParams.count("NewtonGMRESgrowth"))
+        pde.NewtonGMRESgrowth = params.doubleParams["NewtonGMRESgrowth"];
+    else if (params.intParams.count("NewtonGMRESgrowth"))
+        pde.NewtonGMRESgrowth = static_cast<double>(params.intParams["NewtonGMRESgrowth"]);
     if (params.intParams.count("GMRESrestart")) {
         pde.GMRESrestart = params.intParams["GMRESrestart"];
     }

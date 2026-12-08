@@ -348,7 +348,8 @@ function writeapptemplate(app)
     template.flag = reshape(template.flag[22:end], 1, :);
     template.problem = reshape(template.problem[36:end], 1, :);
     template.factor = reshape(template.factor[6:end], 1, :);
-    template.solversparam = reshape(template.solversparam[5:end], 1, :);
+    # 6 fixed solversparam values, including NewtonGMRESfirst/growth.
+    template.solversparam = reshape(template.solversparam[7:end], 1, :);
     return template;
 end
 

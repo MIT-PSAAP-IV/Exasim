@@ -270,9 +270,10 @@ SolveStatus CNonlinearSolver<M>::NewtonSolver(ofstream &out, Int N, Int spatialS
       }
     }
 
-    // Optional GMRES schedule over the Newton iterations (EXASIM_NEWTON_GMRES_FIRST/_GROWTH);
+    // Optional GMRES schedule over the Newton iterations (NewtonGMRESfirst/NewtonGMRESgrowth);
     // the configured limit is restored on every return.
-    const exasim::NewtonGmresCap& gmresCap = exasim::NewtonGmresCap::fromEnvironment();
+    const exasim::NewtonGmresCap gmresCap = exasim::NewtonGmresCap::make(
+        disc.common.solverparams.newtonGmresFirst, disc.common.solverparams.newtonGmresGrowth);
     exasim::GmresLimitRestore gmresLimit(disc.common.solverparams.linearSolverMaxIter);
 
     // use PTC to solve the system: R(u) = 0

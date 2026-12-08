@@ -419,7 +419,7 @@ function app = writeapptemplate(app)
 app.flag = app.flag(22:end);
 app.problem = app.problem(36:end);
 app.factor = app.factor(6:end);
-app.solversparam = app.solversparam(5:end);
+app.solversparam = app.solversparam(7:end); % 6 fixed values, including NewtonGMRESfirst/growth
 end
 
 function filename = appbinfile(app)

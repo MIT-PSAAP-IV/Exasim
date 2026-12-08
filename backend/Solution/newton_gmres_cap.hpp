@@ -2,17 +2,16 @@
 #define EXASIM_NEWTON_GMRES_CAP_HPP
 // Opt-in GMRES iteration schedule across the Newton iterations of one nonlinear solve.
 //
-//   EXASIM_NEWTON_GMRES_FIRST=B   cap Newton iteration 0 at B GMRES iterations
-//   EXASIM_NEWTON_GMRES_GROWTH=G  cap iteration k>0 at B*G^k (G in (1,1000]); without it only iteration 0 is capped
+//   NewtonGMRESfirst  = B   cap Newton iteration 0 at B GMRES iterations (0: off)
+//   NewtonGMRESgrowth = G   cap iteration k>0 at B*G^k, G in (1,1000] (0: only iteration 0 is capped)
 //
-// The cap never exceeds the configured linearSolverMaxIter, which is restored when the
-// nonlinear solve returns. Linear and nonlinear tolerances are unchanged. Early Newton
-// directions rarely need a tight linear solve, so the first solves can stop sooner.
-// Unset, empty, "off" or "0" leaves the configured cap untouched.
+// Both are solver configuration keys (pdeapp.txt and the MATLAB/Python/Julia pde
+// struct) carried in app.solversparam[4] and [5]. The cap never exceeds the configured
+// linearSolverMaxIter (GMRESiter), which is restored when the nonlinear solve returns.
+// Linear and nonlinear tolerances are unchanged. Early Newton directions rarely need a
+// tight linear solve, so the first solves can stop sooner.
 #include <cmath>
-#include <cstdlib>
 #include <stdexcept>
-#include <string>
 
 namespace exasim {
 
@@ -31,31 +30,15 @@ struct NewtonGmresCap {
     return cap < nominal ? int(std::ceil(cap)) : nominal;
   }
 
-  static NewtonGmresCap parse(const char* firstText, const char* growthText) {
+  // Validated schedule from the configured values (doubles, as stored in app.solversparam).
+  static NewtonGmresCap make(double first, double growth) {
     NewtonGmresCap c;
-    auto off = [](const char* p) {
-      return !p || !*p || std::string(p) == "off";
-    };
-    if (!off(firstText) && std::string(firstText) != "0") {
-      char* end = nullptr;
-      const long v = std::strtol(firstText, &end, 10);
-      if (*end || v < 1 || v > 100000)
-        throw std::runtime_error("EXASIM_NEWTON_GMRES_FIRST must be off or a positive integer");
-      c.first = int(v);
-    }
-    if (!off(growthText)) {
-      char* end = nullptr;
-      const double v = std::strtod(growthText, &end);
-      if (*end || !(v > 1.0 && v <= 1000.0))
-        throw std::runtime_error("EXASIM_NEWTON_GMRES_GROWTH must be off or a number in (1,1000]");
-      c.growth = v;
-    }
-    return c;
-  }
-
-  static const NewtonGmresCap& fromEnvironment() {
-    static const NewtonGmresCap c =
-        parse(std::getenv("EXASIM_NEWTON_GMRES_FIRST"), std::getenv("EXASIM_NEWTON_GMRES_GROWTH"));
+    if (!(first == 0 || (first >= 1 && first <= 100000 && first == std::floor(first))))
+      throw std::invalid_argument("NewtonGMRESfirst must be 0 (off) or a positive integer");
+    if (!(growth == 0 || (growth > 1.0 && growth <= 1000.0)))
+      throw std::invalid_argument("NewtonGMRESgrowth must be 0 (off) or a number in (1,1000]");
+    c.first = int(first);
+    c.growth = growth;
     return c;
   }
 };

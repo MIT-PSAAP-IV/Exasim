@@ -373,7 +373,8 @@ def _writeapp_template(app):
     template['flag'] = numpy.asarray(template['flag']).reshape(-1, order='F')[21:]
     template['problem'] = numpy.asarray(template['problem']).reshape(-1, order='F')[35:]
     template['factor'] = numpy.asarray(template['factor']).reshape(-1, order='F')[5:]
-    template['solversparam'] = numpy.asarray(template['solversparam']).reshape(-1, order='F')[4:]
+    # 6 fixed solversparam values: 4 tolerances/parameters, then NewtonGMRESfirst/growth.
+    template['solversparam'] = numpy.asarray(template['solversparam']).reshape(-1, order='F')[6:]
     return template
 
 
