@@ -14,8 +14,13 @@
 #include "composite_finite.hpp"
 namespace fieldsplit {
 using View=Kokkos::View<double*>;
-constexpr int P=27,Q=54,NC=9,N=243,M=486,AF=135,BF=270,AS=108,BS=216;
-constexpr int HS=BF*BF+4*Q*Q,FS=AF*BF+4*P*Q;
+// Composite dimensions of this run: the split comes from the resolved model contract
+// (readInput), or is resolved here for callers that build commonstruct directly.
+template<class C> inline exasim::composite::Dimensions dimensions(const C& c){
+ auto split=c.compositeConfig.split;
+ if(split.basis==exasim::composite::unresolved)split=exasim::composite::resolveModel(*c.driver_abi,c.modelnumber,c.grid.nd).split;
+ return exasim::composite::dimensions(c.grid.nd,c.grid.npe,c.grid.npf,c.meshsizes.nfe,c.components.ncu,c.components.nc,c.components.nco,split);
+}
 inline int checkedCount(uint64_t count,const char* name){
  if(count>uint64_t(std::numeric_limits<int>::max()))throw std::runtime_error(std::string("3D HDG array extent exceeds signed 32-bit interface: ")+name+" count="+std::to_string(count));
  return int(count);
@@ -38,12 +43,16 @@ template<class T> inline void copyStorage(T* dst,const T* src,size_t n){
 }
 #ifndef USE_FLOAT
 #include "boundary_storage.hpp"
+struct Context;
+#include "shapes.hpp"
 struct Context {
- exasim::composite::ModelV1 model{};
+ exasim::composite::Model model{};
+ exasim::composite::Dimensions dims{};
+ int kernel=0; // KernelKind (shapes.hpp): compiled CNS5air P2 shapes or the runtime shapes
  bool validate=false,validated=false;
  bool enabled=false,shared=true,cached_inverse=false,species_batch=true,asm_fp32=false,species_kron=false;
  int dimension=3;
- int species_matrices=4,n=N,m=M,ne=0,owned=0,batch=0;
+ int n=0,m=0,ne=0,owned=0,batch=0;
  // compositeasmreuse: keep the FP32 Schwarz inverse for asm_reuse preconditioner setups
  // (0: rebuild at every setup). The inverse lives in its own buffer, because assembly and
  // the Krylov vectors reuse res.K, together with the trace basis it was built in.
@@ -51,60 +60,78 @@ struct Context {
  struct AsmCache {View inverse,basis;int age=0;bool valid=false;unsigned builds=0,reuses=0;} asm_cache;
  View hf,ff,work,vy,ty,vecin,vecout,thermal;
  BoundaryRows boundary;
- Kokkos::View<int*> asm_status,pivots,info;
+ Kokkos::View<int*> asm_status,pivots,info,basisPivots;
  Kokkos::View<uintptr_t*> aPointers,cPointers;
+ // Basis workspace per point: reacting-flow thermal state, or the model-basis staging
+ // (state, w, L and an inverse work block).
+ static size_t basisDoubles(const exasim::composite::Dimensions& d,int ncw){
+  return d.basis==exasim::composite::reactingFlow?size_t(d.thermal):size_t(d.NC)+ncw+2*size_t(d.NC)*d.NC;
+ }
+ // Matrices per inverse call (LU pivots/pointers): element blocks, or model-basis points.
+ static size_t inverseMatrices(const exasim::composite::Dimensions& d,size_t batch){
+  size_t v=size_t(d.maxMatrices)*batch;if(d.basis==exasim::composite::modelBasis)v=std::max(v,batch*d.P);return v;
+ }
+ static size_t pivotCount(const exasim::composite::Dimensions& d,size_t batch){
+  size_t v=size_t(d.maxBlock)*batch;if(d.basis==exasim::composite::modelBasis)v=std::max(v,batch*d.P*d.NC);return v;
+ }
  template<class C> static size_t plannedBytes(const C& c){
-  const auto d=exasim::composite::dimensions(c.grid.nd);
-  const int P=d.P,PF=d.PF,N=d.N,M=d.M,AF=d.AF,BF=d.BF,HS=d.HS,FS=d.FS;
-
+  const auto d=fieldsplit::dimensions(c);
   const size_t batch=c.meshsizes.neb,owned=c.meshsizes.ne1,nf=c.meshsizes.nf;
-  size_t bytes=8*(size_t(M)*M*batch+size_t(N)*M*batch+batch*(AF*AF+3*AF*BF+BF*BF+2*AF+BF)+owned*P*9+nf*PF*9+2*size_t(M)*owned+batch*P*d.thermal)+sizeof(int);
+  size_t bytes=8*(size_t(d.M)*d.M*batch+size_t(d.N)*d.M*batch+batch*size_t(d.work)+owned*d.P*size_t(d.Y)+nf*d.PF*size_t(d.Y)+2*size_t(d.M)*owned+batch*d.P*basisDoubles(d,c.components.ncw))+sizeof(int);
+  if(d.basis==exasim::composite::modelBasis)bytes+=sizeof(int)*batch*d.P*d.NC;
 #ifdef HAVE_HIP
-  bytes+=sizeof(int)*(size_t(BF)*batch+4*batch)+sizeof(uintptr_t)*8*batch;
+  bytes+=sizeof(int)*(pivotCount(d,batch)+inverseMatrices(d,batch))+sizeof(uintptr_t)*2*inverseMatrices(d,batch);
 #endif
-  if(c.compositeConfig.asmReuse>0)bytes+=8*(owned*size_t(HS/2)+nf*PF*9);
+  if(c.compositeConfig.asmReuse>0)bytes+=8*(owned*size_t((d.HS+1)/2)+nf*d.PF*size_t(d.Y));
   return bytes+BoundaryRows::plannedBytes(c);
  }
  void init(const commonstruct& c){
   enabled=c.compositeConfig.enabled;asm_fp32=enabled;
   if(!enabled)return;
-  const auto d=exasim::composite::dimensions(c.grid.nd);
-  const int P=d.P,PF=d.PF,N=d.N,M=d.M,AF=d.AF,BF=d.BF,HS=d.HS,FS=d.FS;
-  dimension=d.nd;n=d.N;m=d.M;
-  if(c.grid.nd!=d.nd||c.grid.npe!=P||c.grid.npf!=d.PF||c.meshsizes.nfe!=2*d.nd||c.components.ncu!=d.NC||c.components.nc!=d.state||c.components.nco!=d.other||c.components.ncw!=1||c.solverparams.preconditioner!=1||c.couplingparams.coupledinterface>0||c.outputparams.debugMode)
-    throw std::runtime_error("compositehdg requires P2 quad/hex CNS5air, elemental ASM, no coupled interfaces/debug dumps");
+  if((c.meshsizes.nfe!=2*c.grid.nd&&c.meshsizes.nfe!=c.grid.nd+1)||c.solverparams.preconditioner!=1||c.couplingparams.coupledinterface>0||c.outputparams.debugMode)
+    throw std::runtime_error("compositehdg requires triangle/tetrahedron or quadrilateral/hexahedron HDG, elemental ASM, no coupled interfaces/debug dumps");
   if(c.backend==2)throw std::runtime_error("compositehdg CUDA is not validated; use HIP or CPU");
-  model=exasim::composite::requireModel(*c.driver_abi,c.modelnumber,c.grid.nd);
+  model=exasim::composite::resolveModel(*c.driver_abi,c.modelnumber,c.grid.nd);
+  if(c.compositeConfig.split.basis!=exasim::composite::unresolved && std::memcmp(&c.compositeConfig.split,&model.split,sizeof(model.split)))
+    throw std::runtime_error("compositehdg: model split changed after the input was read");
+  auto cc=c;cc.compositeConfig.split=model.split;dims=fieldsplit::dimensions(cc);
+  if(dims.basis==exasim::composite::reactingFlow && c.components.ncw!=1)
+    throw std::runtime_error("compositehdg reacting flow requires one w field (temperature)");
+  kernel=selectKernel(dims);
+  const auto& d=dims;
   validate=std::getenv("EXASIM_COMPOSITE_VALIDATE")!=nullptr;
+  dimension=d.nd;n=d.N;m=d.M;
   ne=c.meshsizes.ne;owned=c.meshsizes.ne1;batch=c.meshsizes.neb;
-  checkedCount(uint64_t(HS)*ne,"compact H");checkedCount(uint64_t(FS)*ne,"compact F");
-  hf=View("FS batch full H",size_t(M)*M*batch);ff=View("FS batch full F",size_t(N)*M*batch);
-  // Sequential field work: A,E,G,S,rv,rh,zv,F. Neither full assembly input
-  // is overwritten until both fields have been extracted and condensed.
-  work=View("FS sequential field workspace",size_t(batch)*(AF*AF+3*AF*BF+BF*BF+2*AF+BF));
-  vy=View("FS volume basis",size_t(owned)*P*9);ty=View("FS trace basis",size_t(c.meshsizes.nf)*PF*9);
-  vecin=View("FS packed volume or trace input",size_t(M)*owned);vecout=View("FS packed output",size_t(M)*owned);
-  thermal=View("FS thermal basis workspace",size_t(batch)*P*d.thermal);
+  checkedCount(uint64_t(d.HS)*ne,"compact H");checkedCount(uint64_t(d.FS)*ne,"compact F");
+  hf=View("FS batch full H",size_t(d.M)*d.M*batch);ff=View("FS batch full F",size_t(d.N)*d.M*batch);
+  // Sequential group work: A,E,G,S,rv,rh,zv,F. Neither full assembly input
+  // is overwritten until every group has been extracted and condensed.
+  work=View("FS sequential field workspace",size_t(batch)*d.work);
+  vy=View("FS volume basis",size_t(owned)*d.P*d.Y);ty=View("FS trace basis",size_t(c.meshsizes.nf)*d.PF*d.Y);
+  vecin=View("FS packed volume or trace input",size_t(d.M)*owned);vecout=View("FS packed output",size_t(d.M)*owned);
+  thermal=View("FS basis workspace",size_t(batch)*d.P*basisDoubles(d,c.components.ncw));
+  if(d.basis==exasim::composite::modelBasis)basisPivots=Kokkos::View<int*>("FS basis pivots",size_t(batch)*d.P*d.NC);
   asm_status=Kokkos::View<int*>("FS ASM validity",1);
   asm_reuse=c.compositeConfig.asmReuse;
-  if(asm_reuse>0){asm_cache.inverse=View("FS reused FP32 ASM inverse",size_t(owned)*(HS/2));asm_cache.basis=View("FS reused ASM trace basis",ty.extent(0));}
+  if(asm_reuse>0){asm_cache.inverse=View("FS reused FP32 ASM inverse",size_t(owned)*((d.HS+1)/2));asm_cache.basis=View("FS reused ASM trace basis",ty.extent(0));}
 #ifdef HAVE_HIP
   cached_inverse=c.backend==3;
-  pivots=Kokkos::View<int*>("FS LU pivots",size_t(BF)*batch);
-  info=Kokkos::View<int*>("FS LU info",4*batch);
-  aPointers=Kokkos::View<uintptr_t*>("FS LU inputs",4*batch);cPointers=Kokkos::View<uintptr_t*>("FS LU outputs",4*batch);
+  pivots=Kokkos::View<int*>("FS LU pivots",pivotCount(d,batch));
+  info=Kokkos::View<int*>("FS LU info",inverseMatrices(d,batch));
+  aPointers=Kokkos::View<uintptr_t*>("FS LU inputs",inverseMatrices(d,batch));cPointers=Kokkos::View<uintptr_t*>("FS LU outputs",inverseMatrices(d,batch));
 #endif
  }
  void initBoundary(const commonstruct& c,const meshstruct& mesh){boundary.init(c,mesh);}
- void clear(){boundary.clear();asm_cache=AsmCache{};hf=View();ff=View();work=View();vy=View();ty=View();vecin=View();vecout=View();thermal=View();asm_status={};pivots={};info={};aPointers={};cPointers={};}
- size_t bytes()const{return boundary.bytes()+8*(asm_cache.inverse.extent(0)+asm_cache.basis.extent(0)+hf.extent(0)+ff.extent(0)+work.extent(0)+vy.extent(0)+ty.extent(0)+vecin.extent(0)+vecout.extent(0)+thermal.extent(0))+sizeof(int)*(asm_status.extent(0)+pivots.extent(0)+info.extent(0))+sizeof(uintptr_t)*(aPointers.extent(0)+cPointers.extent(0));}
+ void clear(){boundary.clear();asm_cache=AsmCache{};hf=View();ff=View();work=View();vy=View();ty=View();vecin=View();vecout=View();thermal=View();asm_status={};pivots={};info={};basisPivots={};aPointers={};cPointers={};}
+ size_t bytes()const{return boundary.bytes()+8*(asm_cache.inverse.extent(0)+asm_cache.basis.extent(0)+hf.extent(0)+ff.extent(0)+work.extent(0)+vy.extent(0)+ty.extent(0)+vecin.extent(0)+vecout.extent(0)+thermal.extent(0))+sizeof(int)*(asm_status.extent(0)+pivots.extent(0)+info.extent(0)+basisPivots.extent(0))+sizeof(uintptr_t)*(aPointers.extent(0)+cPointers.extent(0));}
 };
 
 #include "cached_inverse.hpp"
-inline int Hstride(Context& ctx){const auto d=exasim::composite::dimensions(ctx.dimension);return ctx.enabled?d.HS:d.M*d.M;}
-inline int Fstride(Context& ctx){const auto d=exasim::composite::dimensions(ctx.dimension);return ctx.enabled?d.FS:d.N*d.M;}
+inline int Hstride(Context& ctx){return ctx.dims.HS;}
+inline int Fstride(Context& ctx){return ctx.dims.FS;}
 inline int ASMstride(Context& ctx){return Hstride(ctx);}
-inline int ASMstorageSlots(Context& ctx){return ctx.asm_fp32?Hstride(ctx)/2:Hstride(ctx);}
+// FP32 ASM inverses use an even float stride, so each element starts on a double slot.
+inline int ASMstorageSlots(Context& ctx){return ctx.asm_fp32?(Hstride(ctx)+1)/2:Hstride(ctx);}
 inline bool fullLocalEnabled(){return false;}
 // Assembly destinations for the current batch. Native H/F use the supplied
 // global full-matrix offset; composite hf/ff hold only one batch, starting at
@@ -115,17 +142,19 @@ template<class S> inline S* H(Context* ctx,S* p,size_t offset){if constexpr(std:
 template<class S> inline S* F(Context* ctx,S* p,size_t offset){if constexpr(std::is_same_v<S,double>) { if(ctx) return ctx->ff.data(); } return p+offset;}
 extern "C" void dgetrs_(const char*,const int*,const int*,double*,const int*,const int*,double*,const int*,int*);
 #include "kernels.hpp"
-template<class... Args> inline void freeze(Context& ctx, Args&&... args){
- if(ctx.dimension==2)Kernels<2>::freeze(ctx,std::forward<Args>(args)...);
- else Kernels<3>::freeze(ctx,std::forward<Args>(args)...);
+// Calls f(Kernels<S>{}) for the shape selected at init.
+template<class F> inline void dispatch(Context& ctx,F&& f){
+ switch(ctx.kernel){
+  case kernelCns5air3d:f(Kernels<StaticCns5air3d>{});break;
+  case kernelCns5air2d:f(Kernels<StaticCns5air2d>{});break;
+  case kernelReacting:f(Kernels<DynamicReacting>{});break;
+  default:f(Kernels<DynamicDense>{});break;
+ }
 }
-template<class... Args> inline void clearBatch(Context& ctx, Args&&... args){
- if(ctx.dimension==2)Kernels<2>::clearBatch(ctx,std::forward<Args>(args)...);
- else Kernels<3>::clearBatch(ctx,std::forward<Args>(args)...);
-}
-template<class... Args> inline void condense(Context& ctx, Args&&... args){
- if(ctx.dimension==2)Kernels<2>::condense(ctx,std::forward<Args>(args)...);
- else Kernels<3>::condense(ctx,std::forward<Args>(args)...);
+inline void freeze(Context& ctx,const solstruct& sol,const appstruct& app,const commonstruct& c){dispatch(ctx,[&](auto k){decltype(k)::freeze(ctx,sol,app,c);});}
+inline void clearBatch(Context& ctx,int count){dispatch(ctx,[&](auto k){decltype(k)::clearBatch(ctx,count);});}
+inline void condense(Context& ctx,double* D,double* B,double* C,double* Hfull,double* Ru,double* Rh,resstruct& res,meshstruct& mesh,tempstruct& tmp,commonstruct& common,int e1,int count,int backend){
+ dispatch(ctx,[&](auto k){decltype(k)::condense(ctx,D,B,C,Hfull,Ru,Rh,res,mesh,tmp,common,e1,count,backend);});
 }
 inline void multiply(Context& ctx,double* out,double* matrix,const double* in,int e1,int count,meshstruct& mesh,commonstruct& c,int backend,bool isASM=false){
  struct BasisSwap {View& a;View& b;BasisSwap(View& x,View& y):a(x),b(y){std::swap(a,b);} ~BasisSwap(){std::swap(a,b);}};
@@ -136,12 +165,10 @@ inline void multiply(Context& ctx,double* out,double* matrix,const double* in,in
   matrix=ctx.asm_cache.inverse.data()+size_t(e1)*ASMstorageSlots(ctx);
   swap=std::make_unique<BasisSwap>(ctx.ty,ctx.asm_cache.basis);
  }
- if(ctx.dimension==2)Kernels<2>::multiply(ctx,out,matrix,in,e1,count,mesh,c,backend,isASM);
- else Kernels<3>::multiply(ctx,out,matrix,in,e1,count,mesh,c,backend,isASM);
+ dispatch(ctx,[&](auto k){decltype(k)::multiply(ctx,out,matrix,in,e1,count,mesh,c,backend,isASM);});
 }
 inline void recover(Context& ctx,double* w,double* f,const double* ve,meshstruct& mesh,commonstruct& c,int backend){
- if(ctx.dimension==2)Kernels<2>::recover(ctx,w,f,ve,mesh,c,backend);
- else Kernels<3>::recover(ctx,w,f,ve,mesh,c,backend);
+ dispatch(ctx,[&](auto k){decltype(k)::recover(ctx,w,f,ve,mesh,c,backend);});
 }
 // With compositeasmreuse=N the inverse is rebuilt when it is missing, after N setups, or
 // when the previous linear solve was poor (commonstruct::asmRefreshRequested, set by the
@@ -158,11 +185,10 @@ inline void schwarz(Context& ctx,double* BE,const double* AE,resstruct& res,mesh
   if(!refresh){++cache.age;++cache.reuses;return;}
   BE=cache.inverse.data();cache.valid=false;
  }
- if(ctx.dimension==2)Kernels<2>::schwarz(ctx,BE,AE,res,mesh,tmp,c,backend);
- else Kernels<3>::schwarz(ctx,BE,AE,res,mesh,tmp,c,backend);
+ dispatch(ctx,[&](auto k){decltype(k)::schwarz(ctx,BE,AE,res,mesh,tmp,c,backend);});
  if(ctx.asm_reuse>0){Kokkos::deep_copy(cache.basis,ctx.ty);cache.valid=true;cache.age=1;++cache.builds;}
 }
-// Dimension-specific implementation helpers stay on Kernels<ND>; only the
+// Shape-specific implementation helpers stay on Kernels<S>; only the
 // context-dispatched operations above are exposed at namespace scope.
 
 // Other scalar/index instantiations can still compile the unchanged native path.
@@ -180,9 +206,9 @@ struct Context {
  template<class C,class M> void initBoundary(const C&,const M&){throw std::runtime_error("unsupported composite scalar");}
  void clear(){} size_t bytes()const{return 0;}
 };
-inline int Hstride(Context&){return HS;}
-inline int Fstride(Context&){return FS;}
-inline int ASMstorageSlots(Context&){return HS/2;}
+inline int Hstride(Context&){throw std::runtime_error("compositehdg requires double-state build");}
+inline int Fstride(Context&){throw std::runtime_error("compositehdg requires double-state build");}
+inline int ASMstorageSlots(Context&){throw std::runtime_error("compositehdg requires double-state build");}
 template<class S> inline S* H(Context*,S* p,size_t offset){return p+offset;}
 template<class S> inline S* F(Context*,S* p,size_t offset){return p+offset;}
 template<class... Args> void freeze(Args&&...){throw std::runtime_error("unsupported composite scalar");}
