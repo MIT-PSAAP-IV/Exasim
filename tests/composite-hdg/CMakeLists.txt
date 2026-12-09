@@ -115,7 +115,19 @@ if(TARGET Kokkos::kokkos AND NOT EXASIM_CUDA AND NOT EXASIM_FLOAT)
   endforeach()
 endif()
 
-# HIP cached LU inverse in groups of one element batch.
+# compositeasmreuse: reused Schwarz inverse and trace basis (CPU, or HIP when enabled).
+if(TARGET Kokkos::kokkos AND NOT EXASIM_CUDA AND NOT EXASIM_FLOAT)
+  composite_hdg_unit(composite_hdg_asm_reuse asm_reuse.cpp)
+  target_compile_features(composite_hdg_asm_reuse PRIVATE cxx_std_20)
+  target_link_libraries(composite_hdg_asm_reuse PRIVATE Kokkos::kokkos ${BLAS_LIBRARIES} ${LAPACK_LIBRARIES})
+  if(EXASIM_HIP)
+    target_compile_definitions(composite_hdg_asm_reuse PRIVATE _HIP)
+    target_link_libraries(composite_hdg_asm_reuse PRIVATE hipblas rocblas ${HIP_LIBRARIES})
+    set_tests_properties(composite_hdg_asm_reuse PROPERTIES LABELS "gpu;composite")
+  endif()
+endif()
+
+# HIP cached LU inverse in groups of one element batch, and the MFMA inverse.
 if(TARGET Kokkos::kokkos AND EXASIM_HIP AND NOT EXASIM_FLOAT)
   composite_hdg_unit(composite_hdg_cached_inverse cached_inverse.cpp)
   target_compile_features(composite_hdg_cached_inverse PRIVATE cxx_std_20)

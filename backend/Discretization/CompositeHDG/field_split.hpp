@@ -44,6 +44,11 @@ struct Context {
  bool enabled=false,shared=true,cached_inverse=false,species_batch=true,asm_fp32=false,species_kron=false;
  int dimension=3;
  int species_matrices=4,n=N,m=M,ne=0,owned=0,batch=0;
+ // compositeasmreuse: keep the FP32 Schwarz inverse for asm_reuse preconditioner setups
+ // (0: rebuild at every setup). The inverse lives in its own buffer, because assembly and
+ // the Krylov vectors reuse res.K, together with the trace basis it was built in.
+ int asm_reuse=0;
+ struct AsmCache {View inverse,basis;int age=0;bool valid=false;unsigned builds=0,reuses=0;} asm_cache;
  View hf,ff,work,vy,ty,vecin,vecout,thermal;
  BoundaryRows boundary;
  Kokkos::View<int*> asm_status,pivots,info;
@@ -57,6 +62,7 @@ struct Context {
 #ifdef HAVE_HIP
   bytes+=sizeof(int)*(size_t(BF)*batch+4*batch)+sizeof(uintptr_t)*8*batch;
 #endif
+  if(c.compositeConfig.asmReuse>0)bytes+=8*(owned*size_t(HS/2)+nf*PF*9);
   return bytes+BoundaryRows::plannedBytes(c);
  }
  void init(const commonstruct& c){
@@ -80,6 +86,8 @@ struct Context {
   vecin=View("FS packed volume or trace input",size_t(M)*owned);vecout=View("FS packed output",size_t(M)*owned);
   thermal=View("FS thermal basis workspace",size_t(batch)*P*d.thermal);
   asm_status=Kokkos::View<int*>("FS ASM validity",1);
+  asm_reuse=c.compositeConfig.asmReuse;
+  if(asm_reuse>0){asm_cache.inverse=View("FS reused FP32 ASM inverse",size_t(owned)*(HS/2));asm_cache.basis=View("FS reused ASM trace basis",ty.extent(0));}
 #ifdef HAVE_HIP
   cached_inverse=c.backend==3;
   pivots=Kokkos::View<int*>("FS LU pivots",size_t(BF)*batch);
@@ -88,8 +96,8 @@ struct Context {
 #endif
  }
  void initBoundary(const commonstruct& c,const meshstruct& mesh){boundary.init(c,mesh);}
- void clear(){boundary.clear();hf=View();ff=View();work=View();vy=View();ty=View();vecin=View();vecout=View();thermal=View();asm_status={};pivots={};info={};aPointers={};cPointers={};}
- size_t bytes()const{return boundary.bytes()+8*(hf.extent(0)+ff.extent(0)+work.extent(0)+vy.extent(0)+ty.extent(0)+vecin.extent(0)+vecout.extent(0)+thermal.extent(0))+sizeof(int)*(asm_status.extent(0)+pivots.extent(0)+info.extent(0))+sizeof(uintptr_t)*(aPointers.extent(0)+cPointers.extent(0));}
+ void clear(){boundary.clear();asm_cache=AsmCache{};hf=View();ff=View();work=View();vy=View();ty=View();vecin=View();vecout=View();thermal=View();asm_status={};pivots={};info={};aPointers={};cPointers={};}
+ size_t bytes()const{return boundary.bytes()+8*(asm_cache.inverse.extent(0)+asm_cache.basis.extent(0)+hf.extent(0)+ff.extent(0)+work.extent(0)+vy.extent(0)+ty.extent(0)+vecin.extent(0)+vecout.extent(0)+thermal.extent(0))+sizeof(int)*(asm_status.extent(0)+pivots.extent(0)+info.extent(0))+sizeof(uintptr_t)*(aPointers.extent(0)+cPointers.extent(0));}
 };
 
 #include "cached_inverse.hpp"
@@ -120,6 +128,14 @@ template<class... Args> inline void condense(Context& ctx, Args&&... args){
  else Kernels<3>::condense(ctx,std::forward<Args>(args)...);
 }
 inline void multiply(Context& ctx,double* out,double* matrix,const double* in,int e1,int count,meshstruct& mesh,commonstruct& c,int backend,bool isASM=false){
+ struct BasisSwap {View& a;View& b;BasisSwap(View& x,View& y):a(x),b(y){std::swap(a,b);} ~BasisSwap(){std::swap(a,b);}};
+ std::unique_ptr<BasisSwap> swap;
+ if(isASM && ctx.asm_reuse>0) {
+  // Apply the reused inverse in the trace basis it was built in.
+  if(!ctx.asm_cache.valid)throw std::runtime_error("composite ASM reuse: Schwarz inverse not built");
+  matrix=ctx.asm_cache.inverse.data()+size_t(e1)*ASMstorageSlots(ctx);
+  swap=std::make_unique<BasisSwap>(ctx.ty,ctx.asm_cache.basis);
+ }
  if(ctx.dimension==2)Kernels<2>::multiply(ctx,out,matrix,in,e1,count,mesh,c,backend,isASM);
  else Kernels<3>::multiply(ctx,out,matrix,in,e1,count,mesh,c,backend,isASM);
 }
@@ -127,9 +143,24 @@ inline void recover(Context& ctx,double* w,double* f,const double* ve,meshstruct
  if(ctx.dimension==2)Kernels<2>::recover(ctx,w,f,ve,mesh,c,backend);
  else Kernels<3>::recover(ctx,w,f,ve,mesh,c,backend);
 }
-template<class... Args> inline void schwarz(Context& ctx, Args&&... args){
- if(ctx.dimension==2)Kernels<2>::schwarz(ctx,std::forward<Args>(args)...);
- else Kernels<3>::schwarz(ctx,std::forward<Args>(args)...);
+// With compositeasmreuse=N the inverse is rebuilt when it is missing, after N setups, or
+// when the previous linear solve was poor (commonstruct::asmRefreshRequested, set by the
+// Newton loop); otherwise the previous inverse is kept. Every rank takes the same decision.
+inline void schwarz(Context& ctx,double* BE,const double* AE,resstruct& res,meshstruct& mesh,tempstruct& tmp,commonstruct& c,int backend){
+ auto& cache=ctx.asm_cache;
+ if(ctx.asm_reuse>0) {
+  if(!ctx.asm_fp32)throw std::runtime_error("composite ASM reuse requires the FP32 Schwarz inverse");
+  int refresh=!cache.valid || cache.age>=ctx.asm_reuse || c.asmRefreshRequested;
+#ifdef HAVE_MPI
+  MPI_Allreduce(MPI_IN_PLACE,&refresh,1,MPI_INT,MPI_MAX,EXASIM_COMM_LOCAL);
+#endif
+  c.asmRefreshRequested=false;
+  if(!refresh){++cache.age;++cache.reuses;return;}
+  BE=cache.inverse.data();cache.valid=false;
+ }
+ if(ctx.dimension==2)Kernels<2>::schwarz(ctx,BE,AE,res,mesh,tmp,c,backend);
+ else Kernels<3>::schwarz(ctx,BE,AE,res,mesh,tmp,c,backend);
+ if(ctx.asm_reuse>0){Kokkos::deep_copy(cache.basis,ctx.ty);cache.valid=true;cache.age=1;++cache.builds;}
 }
 // Dimension-specific implementation helpers stay on Kernels<ND>; only the
 // context-dispatched operations above are exposed at namespace scope.
