@@ -16,9 +16,11 @@ static void testSourcew(double*,double*,double*,const double*,const double*,cons
 static ExasimDriverABI testAbi=[] {ExasimDriverABI a{};a.abi_version=kExasimDriverABIVersion;a.struct_size=sizeof(ExasimDriverABI);a.ncu=NC;a.ncw=1;a.hdgjac.HdgFlux=testSourcew;a.hdgjac.HdgSource=testSourcew;a.hdgjac.HdgSourcew=testSourcew;return a;}();
 extern "C" const exasim::composite::ModelV1* GetExasimCompositeHdgModelV1(const ExasimDriverABI* a,int modelnumber){static exasim::composite::ModelV1 m{1,sizeof(exasim::composite::ModelV1),ND==3?1u:2u,100,testSourcew};return modelnumber==100 && a->hdgjac.HdgSourcew==testSourcew?&m:nullptr;}
 
-// HIP cached LU inverse (cached_inverse.hpp) over more matrices than one element batch:
-// the hipBLAS calls are made in groups of ctx.batch. Every inverse is checked against
-// its input, and the result must not depend on the group size beyond rounding.
+// HIP cached LU inverse (cached_inverse.hpp). (1) The MFMA inverse (mfma_inverse.hpp) at
+// every composite block size, against a direct hipBLAS getri of the same LU, with timings.
+// (2) More matrices than one element batch: the hipBLAS calls are made in groups of
+// ctx.batch. Every inverse is checked against its input, and the result must not depend
+// on the group size beyond rounding.
 #ifdef HAVE_HIP
 static void check(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
 static std::vector<double> run(int n,int count,int group,const std::vector<double>& input){
@@ -32,12 +34,64 @@ static std::vector<double> run(int n,int count,int group,const std::vector<doubl
  Kokkos::fence();Kokkos::deep_copy(h,a);hipblasDestroy(handle);
  return {h.data(),h.data()+h.extent(0)};
 }
+static std::vector<double> randomBlocks(int n,int count){
+ std::vector<double> input(size_t(n)*n*count);unsigned s=12345u+n;
+ auto rnd=[&]{s=s*1664525u+1013904223u;return double(s>>8)/double(1u<<24)-0.5;};
+ for(int k=0;k<count;++k)for(int j=0;j<n;++j)for(int i=0;i<n;++i)
+  input[size_t(k)*n*n+i+n*j]=rnd()+(i==j?(k%5==0?-0.1:2.0)*n*0.05:0.);  // some blocks need pivoting
+ return input;
+}
+// Direct hipBLAS getrf+getri reference; returns the inverses and the getri time (ms).
+static std::vector<double> getriReference(int n,int count,const std::vector<double>& input,float& ms){
+ hipblasHandle_t handle{};CHECK_HIPBLAS(hipblasCreate(&handle));
+ Kokkos::View<double*> a("a",input.size()),c("c",input.size());Kokkos::View<int*> piv("piv",size_t(n)*count),info("info",count);
+ Kokkos::View<uintptr_t*> ap("ap",count),cp("cp",count);
+ auto h=Kokkos::create_mirror_view(a);std::copy(input.begin(),input.end(),h.data());Kokkos::deep_copy(a,h);
+ auto A=a.data(),C=c.data();auto pa=ap.data(),pc=cp.data();
+ Kokkos::parallel_for("ptr",count,KOKKOS_LAMBDA(int k){pa[k]=reinterpret_cast<uintptr_t>(A+size_t(k)*n*n);pc[k]=reinterpret_cast<uintptr_t>(C+size_t(k)*n*n);});
+ Kokkos::fence();
+ CHECK_HIPBLAS(hipblasDgetrfBatched(handle,n,reinterpret_cast<double**>(pa),n,piv.data(),info.data(),count));
+ hipEvent_t t0,t1;CHECK(hipEventCreate(&t0));CHECK(hipEventCreate(&t1));CHECK(hipEventRecord(t0,0));
+ CHECK_HIPBLAS(hipblasDgetriBatched(handle,n,reinterpret_cast<double**>(pa),n,piv.data(),reinterpret_cast<double**>(pc),n,info.data(),count));
+ CHECK(hipEventRecord(t1,0));CHECK(hipEventSynchronize(t1));CHECK(hipEventElapsedTime(&ms,t0,t1));
+ Kokkos::deep_copy(h,c);hipblasDestroy(handle);
+ return {h.data(),h.data()+h.extent(0)};
+}
+// MFMA inverse from the same LU; returns the inverses and the kernel time (ms), or empty if unsupported.
+static std::vector<double> mfmaInverse(int n,int count,const std::vector<double>& input,float& ms){
+ hipblasHandle_t handle{};CHECK_HIPBLAS(hipblasCreate(&handle));
+ Kokkos::View<double*> a("a",input.size()),c("c",input.size());Kokkos::View<int*> piv("piv",size_t(n)*count),info("info",count);
+ Kokkos::View<uintptr_t*> ap("ap",count);
+ auto h=Kokkos::create_mirror_view(a);std::copy(input.begin(),input.end(),h.data());Kokkos::deep_copy(a,h);
+ auto A=a.data();auto pa=ap.data();
+ Kokkos::parallel_for("ptr",count,KOKKOS_LAMBDA(int k){pa[k]=reinterpret_cast<uintptr_t>(A+size_t(k)*n*n);});
+ Kokkos::fence();
+ CHECK_HIPBLAS(hipblasDgetrfBatched(handle,n,reinterpret_cast<double**>(pa),n,piv.data(),info.data(),count));
+ CHECK(hipDeviceSynchronize());
+ hipEvent_t t0,t1;CHECK(hipEventCreate(&t0));CHECK(hipEventCreate(&t1));CHECK(hipEventRecord(t0,0));
+ const bool used=fieldsplit::compositeMfmaInverse(a.data(),piv.data(),c.data(),n,count,0);
+ CHECK(hipEventRecord(t1,0));CHECK(hipEventSynchronize(t1));CHECK(hipEventElapsedTime(&ms,t0,t1));
+ hipblasDestroy(handle);if(!used)return {};
+ Kokkos::deep_copy(h,c);return {h.data(),h.data()+h.extent(0)};
+}
 int main(int argc,char** argv){Kokkos::initialize(argc,argv);int code=0;try{
+ // MFMA inverse against hipBLAS getri at every composite block size (3D and 2D).
+ printf("COMPOSITE_MFMA_INVERSE device_supported=%d\n",int(fieldsplit::compositeMfmaDevice()));
+ for(int n:{12,36,48,54,108,135,270}) {
+  const int count=n>=108?1024:4096;const auto input=randomBlocks(n,count);
+  float tg=0.f,tm=0.f;const auto ref=getriReference(n,count,input,tg);const auto inv=mfmaInverse(n,count,input,tm);
+  if(inv.empty()){check(!fieldsplit::compositeMfmaDevice(),"MFMA inverse declined a supported size");printf("COMPOSITE_MFMA_INVERSE n=%d skipped (no FP64 MFMA)\n",n);continue;}
+  double diff=0.,worst=0.;
+  for(size_t i=0;i<inv.size();++i)diff=std::max(diff,std::abs(inv[i]-ref[i])/(1.+std::abs(ref[i])));
+  for(int k=0;k<count;k+=count/8) {
+   const double* A=input.data()+size_t(k)*n*n;const double* X=inv.data()+size_t(k)*n*n;
+   for(int j=0;j<n;++j)for(int i=0;i<n;++i){double sum=0.;for(int l=0;l<n;++l)sum+=A[i+n*l]*X[l+n*j];worst=std::max(worst,std::abs(sum-(i==j?1.:0.)));}
+  }
+  printf("COMPOSITE_MFMA_INVERSE n=%d matrices=%d max_rel_diff_vs_getri=%.3e max|AX-I|=%.3e getri_ms=%.3f mfma_ms=%.3f\n",n,count,diff,worst,tg,tm);
+  check(diff<1.e-10,"MFMA inverse differs from getri");check(worst<1.e-8,"MFMA inverse residual");
+ }
  for(int n:{27,54,270}) {
-  const int count=37;std::vector<double> input(size_t(n)*n*count);unsigned s=12345u+n;
-  auto rnd=[&]{s=s*1664525u+1013904223u;return double(s>>8)/double(1u<<24)-0.5;};
-  for(int k=0;k<count;++k)for(int j=0;j<n;++j)for(int i=0;i<n;++i)
-   input[size_t(k)*n*n+i+n*j]=rnd()+(i==j?(k%5==0?-0.1:2.0)*n*0.05:0.);  // some blocks need pivoting
+  const int count=37;const auto input=randomBlocks(n,count);
   const auto whole=run(n,count,count,input);
   double worst=0.,spread=0.;
   for(int group:{1,8,count}) {

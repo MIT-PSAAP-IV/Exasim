@@ -1,0 +1,125 @@
+// Included inside namespace fieldsplit, before cached_inverse.hpp (HIP builds only).
+//
+// Batched inverse from an existing pivoted LU (hipblasDgetrfBatched output): solves
+// L U X = P, one wave per 16 columns, with FP64 MFMA updates. It replaces
+// hipblasDgetriBatched for the fixed composite-HDG block sizes on GPUs with FP64 MFMA
+// (gfx90a, gfx94x, gfx950). The forward pass skips leading panels that are exactly zero in
+// the permuted identity, so the result matches a dense triangular solve up to rounding.
+#pragma once
+#include <cstring>
+#include <stdexcept>
+
+template<int N> __global__ __launch_bounds__(64,1)
+void compositeMfmaInverse(const double* lu,const int* pivots,double* out) {
+#if defined(__HIP_DEVICE_COMPILE__) && (defined(__gfx90a__) || defined(__gfx940__) || \
+    defined(__gfx941__) || defined(__gfx942__) || defined(__gfx950__))
+  using Fragment=double __attribute__((ext_vector_type(4)));
+  constexpr int Tiles=(N+15)/16;
+  __shared__ int firstNonzero;
+  __shared__ int permutation[N];
+  __shared__ double diagonalRhs[256];
+  const int lane=threadIdx.x,e=blockIdx.y,row=lane%16,colbase=16*blockIdx.x;
+  for(int r=lane;r<N;r+=64)permutation[r]=r;
+  __syncthreads();
+  if(lane==0) {
+    for(int r=0;r<N;++r) {   // hipBLAS pivots are 1-based row interchanges
+      const int p=pivots[size_t(e)*N+r]-1;
+      const int old=permutation[r];permutation[r]=permutation[p];permutation[p]=old;
+    }
+    int first=N;
+    for(int r=0;r<N;++r)if(permutation[r]>=colbase && permutation[r]<colbase+16)first=first<r?first:r;
+    firstNonzero=first/16;
+  }
+  __syncthreads();
+  Fragment x[Tiles];
+  #pragma unroll
+  for(int t=0;t<Tiles;++t) {
+    #pragma unroll
+    for(int i=0;i<4;++i) {
+      const int r=16*t+row,c=colbase+lane/16+4*i;
+      x[t][i]=(r<N && c<N && permutation[r]==c)?1.:0.;
+    }
+  }
+  const double* matrix=lu+size_t(e)*N*N;
+  // pass 0: forward substitution with unit L; pass 1: back substitution with U.
+  for(int pass=0;pass<2;++pass)for(int panel=0;panel<Tiles;++panel) {
+    if(!pass && panel<firstNonzero)continue;
+    const int tile=pass?Tiles-1-panel:panel,first=16*tile;
+    Fragment d={};
+    #pragma unroll
+    for(int t=0;t<Tiles;++t)if(t==tile)d=x[t];
+    for(int step=0;step<16;++step) {
+      const int j=pass?15-step:step;
+      if(first+j<N) {
+        const double a=first+row<N?matrix[first+row+N*(first+j)]:0.;
+        #pragma unroll
+        for(int i=0;i<4;++i) {
+          double pivot=d[i];
+          if(pass && row==j)pivot/=a;
+          pivot=__shfl(pivot,j,16);
+          if(pass && row==j)d[i]=pivot;
+          else if(pass?row<j:row>j)d[i]-=a*pivot;
+        }
+      }
+    }
+    #pragma unroll
+    for(int i=0;i<4;++i)diagonalRhs[row+16*(lane/16+4*i)]=d[i];
+    __syncthreads();
+    #pragma unroll
+    for(int t=0;t<Tiles;++t) {
+      if(t==tile)x[t]=d;
+      else if(pass?t<tile:t>tile) {
+        #pragma unroll
+        for(int base=0;base<16;base+=4) {
+          const int k=base+lane/16,r=16*t+row;
+          const double a=-diagonalRhs[k+16*row];
+          const double b=(r<N && first+k<N)?matrix[r+N*(first+k)]:0.;
+          x[t]=__builtin_amdgcn_mfma_f64_16x16x4f64(a,b,x[t],0,0,0);
+        }
+      }
+    }
+    __syncthreads();
+  }
+  #pragma unroll
+  for(int t=0;t<Tiles;++t) {
+    #pragma unroll
+    for(int i=0;i<4;++i) {
+      const int r=16*t+row,c=colbase+lane/16+4*i;
+      if(r<N && c<N)out[size_t(e)*N*N+r+N*c]=x[t][i];
+    }
+  }
+#endif
+}
+
+// True when the current device executes FP64 MFMA (CDNA2/CDNA3 and later).
+inline bool compositeMfmaDevice() {
+  static const bool value=[] {
+    int device=0;hipDeviceProp_t prop{};
+    if(hipGetDevice(&device)!=hipSuccess || hipGetDeviceProperties(&prop,device)!=hipSuccess)return false;
+    for(const char* arch:{"gfx90a","gfx940","gfx941","gfx942","gfx950"})
+      if(std::strncmp(prop.gcnArchName,arch,std::strlen(arch))==0)return true;
+    return false;
+  }();
+  return value;
+}
+
+template<int N> inline void compositeMfmaInverseShape(const double* lu,const int* pivots,double* out,int count,hipStream_t stream) {
+  compositeMfmaInverse<N><<<dim3((N+15)/16,count),64,0,stream>>>(lu,pivots,out);
+}
+// Inverts count contiguous n x n LU factors (column-major, stride n*n) into out.
+// Returns false, without launching, for sizes or devices this kernel does not cover.
+inline bool compositeMfmaInverse(const double* lu,const int* pivots,double* out,int n,int count,hipStream_t stream) {
+  if(count<1 || !compositeMfmaDevice())return false;
+  switch(n) {   // composite-HDG block sizes: 3D Q, AS, AF, BF; 2D Q, AF=AS, BF
+    case 54: compositeMfmaInverseShape<54>(lu,pivots,out,count,stream);break;
+    case 108:compositeMfmaInverseShape<108>(lu,pivots,out,count,stream);break;
+    case 135:compositeMfmaInverseShape<135>(lu,pivots,out,count,stream);break;
+    case 270:compositeMfmaInverseShape<270>(lu,pivots,out,count,stream);break;
+    case 12: compositeMfmaInverseShape<12>(lu,pivots,out,count,stream);break;
+    case 36: compositeMfmaInverseShape<36>(lu,pivots,out,count,stream);break;
+    case 48: compositeMfmaInverseShape<48>(lu,pivots,out,count,stream);break;
+    default: return false;
+  }
+  if(hipGetLastError()!=hipSuccess)throw std::runtime_error("composite MFMA inverse launch failed");
+  return true;
+}
