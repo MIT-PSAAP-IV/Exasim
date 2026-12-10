@@ -51,7 +51,7 @@ partials automatically; existing `mass` model-function signatures are unchanged.
 - The identity-mass path (`tdfunc=0`) is unchanged.
 - Unknown-independent mass has zero additional partials; focused tests check
   the old arithmetic bitwise on CPU Serial.
-- Provider ABI version is **6**. Rebuild Exasim libraries and regenerate/rebuild
+- Provider ABI version is **7**. Rebuild Exasim libraries and regenerate/rebuild
   application providers together; old binary providers are not compatible.
 - Checked-in legacy built-ins 1--15 have audited unknown-independent mass
   coefficients (model 5 depends on geometry/time/parameters). The CMake
@@ -145,5 +145,5 @@ Evidence: `/tmp/exasim-mass-transfer.qE0awUvY/`. No installed prefix was
 modified, and no changes were committed or pushed. Existing `.gitignore` and
 ignored thermoviscoplasticity documents were checksum-verified unchanged.
 Before ordinary application use, rebuild the installed libraries and regenerate
-providers together for ABI version 6.
+providers together for ABI version 7.
 
