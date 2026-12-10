@@ -40,7 +40,8 @@ echo "[run-tests] build $EXASIM_BUILD_DIR"
 # a pre-seeded cache). The out-of-tree consumer test installs to its own temp
 # prefix independently.
 cmake -S "$ROOT" -B "$EXASIM_BUILD_DIR" -DEXASIM_BUILD_TESTS=ON \
-      -DCMAKE_INSTALL_PREFIX="$EXASIM_BUILD_DIR/install" ${CMAKE_ARGS:-}
+      -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$EXASIM_BUILD_DIR/install" \
+      ${CMAKE_ARGS:-}
 # Bound parallelism to the core count (override with JOBS=) — a bare `-j` is
 # unlimited under Make and can OOM small CI runners on the big template TUs.
 cmake --build "$EXASIM_BUILD_DIR" -j"${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"

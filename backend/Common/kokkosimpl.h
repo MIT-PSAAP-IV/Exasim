@@ -3030,13 +3030,13 @@ void ApplyDtcoef(Ty* sg_u, Ty* fg, noDeduce_t<Ty> dtcoeff, const int nga, const 
 // Mass arrays borrow flux scratch, which is overwritten after this call.
 template <class Ty = dstype>
 void ApplyMassTime(Ty* sg, Ty* sg_uq, Ty* sg_w, const Ty* mass,
-        const Ty* mass_uq, const Ty* mass_w, const Ty* source, const Ty* uq,
+        const Ty* mass_uq, const Ty* mass_w, const Ty* stageHistory, const Ty* uq,
         noDeduce_t<Ty> dtfactor, const int nga, const int ncu,
         const int nc, const int ncw)
 {
     Kokkos::parallel_for("ApplyMassTime", nga*ncu, KOKKOS_LAMBDA(const size_t idx) {
         const int i=idx%nga, m=idx/nga;
-        const Ty rate=source[idx]-dtfactor*uq[idx];
+        const Ty rate=stageHistory[idx]-dtfactor*uq[idx];
         sg[idx] += rate*mass[idx];
         // Apply the old diagonal term first, preserving constant-mass arithmetic.
         sg_uq[idx+nga*ncu*m] += -dtfactor*mass[idx];

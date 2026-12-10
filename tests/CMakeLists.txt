@@ -162,7 +162,6 @@ add_test(NAME consumer_builtin_cpu
     "CXX=${CMAKE_CXX_COMPILER}"
     "NP=1"
     "EXASIM_MPI_VARIANT=OFF"
-    "INSTALL_PREFIX=/tmp/exasim_install_cpu"
     bash "${CMAKE_CURRENT_SOURCE_DIR}/run-consumer-tests.sh")
 set_tests_properties(consumer_builtin_cpu PROPERTIES TIMEOUT 1200)
 
@@ -176,7 +175,6 @@ add_test(NAME consumer_builtin_mpi
     "CXX=${CMAKE_CXX_COMPILER}"
     "NP=2"
     "EXASIM_MPI_VARIANT=ON"
-    "INSTALL_PREFIX=/tmp/exasim_install_mpi"
     bash "${CMAKE_CURRENT_SOURCE_DIR}/run-consumer-tests.sh")
 set_tests_properties(consumer_builtin_mpi PROPERTIES TIMEOUT 1200)
 
@@ -205,7 +203,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME frontend_python_mass_derivatives
     COMMAND ${Python3_EXECUTABLE}
       "${EXASIM_DIR}/tests/frontends/python/test_mass_derivatives.py")
-  set_tests_properties(frontend_python_mass_derivatives PROPERTIES TIMEOUT 60)
+  set_tests_properties(frontend_python_mass_derivatives PROPERTIES
+    TIMEOUT 60 SKIP_RETURN_CODE 77)
   add_test(NAME frontend_conformal_only_inputs
     COMMAND ${Python3_EXECUTABLE} "${EXASIM_DIR}/tests/frontends/test_conformal_only_inputs.py")
   set_tests_properties(frontend_conformal_only_inputs PROPERTIES TIMEOUT 150 SKIP_RETURN_CODE 77)
@@ -598,7 +597,6 @@ add_test(NAME sharedlibrary_app
     "EXASIM_ROOT=${EXASIM_DIR}"
     "CC=${CMAKE_C_COMPILER}"
     "CXX=${CMAKE_CXX_COMPILER}"
-    "INSTALL_PREFIX=/tmp/exasim_install_sharedlibrary"
     bash "${CMAKE_CURRENT_SOURCE_DIR}/run-sharedlibrary-test.sh")
 set_tests_properties(sharedlibrary_app PROPERTIES
   TIMEOUT 2400 SKIP_RETURN_CODE 77)
@@ -612,10 +610,10 @@ add_test(NAME surfacequantities_moving_mesh
     "KOKKOS_DIR=${Kokkos_DIR}"
     "CC=${CMAKE_C_COMPILER}"
     "CXX=${CMAKE_CXX_COMPILER}"
-    "INSTALL_PREFIX=/tmp/exasim_install_surfq_meshadapt"
     bash "${CMAKE_CURRENT_SOURCE_DIR}/run-surfacequantities-meshadapt.sh")
 set_tests_properties(surfacequantities_moving_mesh PROPERTIES
-  TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  TIMEOUT 2400 SKIP_RETURN_CODE 77
+  ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;VECLIB_MAXIMUM_THREADS=1")
 
 # PETSc operator export: PETSc (SNES + KSP=GMRES + MatShell + PCShell) drives the
 # exported in-memory HDG operators for steady Poisson, validated against Exasim's
@@ -632,7 +630,6 @@ add_test(NAME petsc_operator_export
     "EXASIM_ROOT=${EXASIM_DIR}"
     "CC=${CMAKE_C_COMPILER}"
     "CXX=${CMAKE_CXX_COMPILER}"
-    "INSTALL_PREFIX=/tmp/exasim_install_petsc"
     bash "${EXASIM_DIR}/tests/petsc/run-petsc-test.sh")
 set_tests_properties(petsc_operator_export PROPERTIES
   TIMEOUT 1800 SKIP_RETURN_CODE 77)

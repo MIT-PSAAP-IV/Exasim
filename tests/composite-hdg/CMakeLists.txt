@@ -104,6 +104,8 @@ if(TARGET Kokkos::kokkos AND NOT EXASIM_CUDA AND NOT EXASIM_FLOAT)
     target_compile_definitions(composite_hdg_boundary_${dim}d PRIVATE COMPOSITE_TEST_DIM=${dim})
     target_compile_features(composite_hdg_boundary_${dim}d PRIVATE cxx_std_20)
     target_link_libraries(composite_hdg_boundary_${dim}d PRIVATE Kokkos::kokkos ${BLAS_LIBRARIES} ${LAPACK_LIBRARIES})
+    set_tests_properties(composite_hdg_boundary_${dim}d PROPERTIES
+      ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;VECLIB_MAXIMUM_THREADS=1")
     if(EXASIM_HIP)
       target_compile_definitions(composite_hdg_boundary_${dim}d PRIVATE _HIP)
       target_link_libraries(composite_hdg_boundary_${dim}d PRIVATE hipblas rocblas ${HIP_LIBRARIES})
@@ -124,6 +126,8 @@ if(TARGET Kokkos::kokkos AND NOT EXASIM_CUDA AND NOT EXASIM_HIP AND NOT EXASIM_F
   target_compile_features(composite_hdg_operator PRIVATE cxx_std_20)
   target_link_libraries(composite_hdg_operator PRIVATE
     Kokkos::kokkos ${BLAS_LIBRARIES} ${LAPACK_LIBRARIES})
+  set_tests_properties(composite_hdg_operator_2d composite_hdg_operator PROPERTIES
+    ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;VECLIB_MAXIMUM_THREADS=1")
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(composite_hdg_operator_2d PRIVATE -O1 -fno-fast-math)
     target_compile_options(composite_hdg_operator PRIVATE -O1 -fno-fast-math)

@@ -142,7 +142,7 @@ inline const ExasimDriverABI& getKokkosKernelExasimDriverABI()
 
         value.hdgjac.HdgFlux = &kokkos_kernel_source::HdgFlux;
         value.hdgjac.HdgSource = &kokkos_kernel_source::HdgSource;
-        value.hdgjac.HdgTdfunc = &kokkos_kernel_source::KokkosTdfunc;
+        value.hdgjac.HdgTdfunc = &kokkos_kernel_source::HdgTdfunc;
         value.hdgjac.HdgMaterialstate = &kokkos_kernel_source::HdgMaterialstate;
         value.hdgjac.HdgSourcew = &kokkos_kernel_source::HdgSourcew;
         value.hdgjac.HdgSourcewonly = &kokkos_kernel_source::HdgSourcewonly;

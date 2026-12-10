@@ -58,6 +58,7 @@ Exit 77 = dependency missing = ctest SKIP.
 ## Knobs
 
 `run-consumer-tests.sh` honours: `NP` (MPI ranks, default 2), `QOI_TOL`,
-`INSTALL_PREFIX`, `KOKKOS_DIR`, `EXASIM_ROOT`, `CC`/`CXX`. `run-tests.sh`
-honours `EXASIM_BUILD_DIR` (superbuild dir) and `CMAKE_ARGS` (extra configure
-flags), and forwards trailing args to `ctest` (e.g. `-R`, `-V`).
+`INSTALL_PREFIX` (optional parent for a unique test installation), `KOKKOS_DIR`,
+`EXASIM_ROOT`, and `CC`/`CXX`. `run-tests.sh` defaults to a Release build.
+It honours `EXASIM_BUILD_DIR` (superbuild dir) and `CMAKE_ARGS` (configure
+overrides), and forwards trailing args to `ctest` (e.g. `-R`, `-V`).

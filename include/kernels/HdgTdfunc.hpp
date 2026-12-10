@@ -28,7 +28,7 @@ static void HdgTdfuncTemplate(dstype* f, dstype* f_udg, dstype* f_wdg,
     });
 }
 
-void KokkosTdfunc(dstype* f, dstype* f_udg, dstype* f_wdg,
+void HdgTdfunc(dstype* f, dstype* f_udg, dstype* f_wdg,
         const dstype* xdg, const dstype* udg, const dstype* odg,
         const dstype* wdg, const dstype* uinf, const dstype* param,
         const dstype time, const int modelnumber, const int ng,

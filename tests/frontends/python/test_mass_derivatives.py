@@ -7,8 +7,15 @@ import sys
 import tempfile
 import unittest
 
-import numpy as np
-import sympy as sp
+try:
+    import numpy as np
+    import scipy  # Required by the exasim frontend import.
+    import sympy as sp
+except ModuleNotFoundError as exc:
+    if exc.name not in {"numpy", "scipy", "sympy"}:
+        raise
+    print(f"SKIP: {exc.name} unavailable for {sys.executable}")
+    sys.exit(77)
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "frontends" / "Python"))
