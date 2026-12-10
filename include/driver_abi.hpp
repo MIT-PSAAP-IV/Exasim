@@ -21,7 +21,8 @@ using dstype = float;
 using dstype = double;
 #endif
 
-inline constexpr std::uint32_t kExasimDriverABIVersion = 6;  // v6: optional Kokkos JVP callbacks for the AD residual
+inline constexpr std::uint32_t kExasimDriverABIVersion = 7;  // v7: add mass value/derivative kernel (rebuild providers)
+                                                              // v6: optional Kokkos JVP callbacks for the AD residual
                                                               // v5: optional SurfaceQuantities boundary kernel + nsurfq
                                                               // v4: add optional HdgMaterialstate jacobian kernel
 
@@ -286,6 +287,7 @@ struct ExasimDriverABI {
     struct HdgJacDriverABI {        // HDG pointwise jacobians
         HdgElementJacFn            HdgFlux        = nullptr;
         HdgElementJacFn            HdgSource      = nullptr;
+        HdgElementJacFn            HdgTdfunc      = nullptr;
         HdgMaterialstateFn         HdgMaterialstate = nullptr;
         HdgElementJacFn            HdgSourcew     = nullptr;
         HdgSourcewOnlyFn           HdgSourcewonly = nullptr;
