@@ -71,6 +71,9 @@ app.compositehdg in (0, 1) || error("compositehdg must be 0 or 1")
 1 <= app.compositebatchsize <= 2147483647 || error("compositebatchsize must be a positive Int32")
 ndims[24] = app.compositehdg;
 ndims[25] = app.compositebatchsize;
+reuse = isdefined(app, :compositeasmreuse) ? app.compositeasmreuse : 0
+(!(reuse isa Bool) && isfinite(reuse) && 0 <= reuse <= 1000 && isinteger(reuse)) || error("compositeasmreuse must be an integer in [0,1000]")
+ndims[27] = reuse;
 bc = app.compositebc isa Real ? [app.compositebc] : app.compositebc
 all(x -> !(x isa Bool) && isfinite(x) && 1 <= x <= 2147483647 && isinteger(x), bc) ||
     error("compositebc must be a positive Int32 code or vector; use [] for none")

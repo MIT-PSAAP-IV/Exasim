@@ -1,6 +1,10 @@
-// Included in namespace fieldsplit after Context. Same pivoted HIP BLAS LU
-// and inverse as native Inverse, with per-rank reusable pointer/pivot buffers.
+// Included in namespace fieldsplit after Context. Same pivoted HIP BLAS LU as native
+// Inverse, with per-rank reusable pointer/pivot buffers. The inverse is formed from the
+// LU by the FP64 MFMA kernel where supported (mfma_inverse.hpp), else by hipBLAS getri.
 // Sequential assembly owns these views; the next call uses the same stream.
+#ifdef HAVE_HIP
+#include "mfma_inverse.hpp"
+#endif
 inline void inverse(Context& ctx,cublasHandle_t handle,double* a,double* c,int* ipiv,int n,int batch,int backend){
 #ifdef HAVE_HIP
  if(ctx.cached_inverse && backend==3){
@@ -20,9 +24,12 @@ inline void inverse(Context& ctx,cublasHandle_t handle,double* a,double* c,int* 
   for(int g=0;g<batch;g+=group)
    CHECK_HIPBLAS(hipblasDgetrfBatched(handle,n,reinterpret_cast<double**>(ap+g),n,ctx.pivots.data()+size_t(g)*n,ctx.info.data()+g,std::min(group,batch-g)));
   if(ctx.validate){std::vector<int> status(batch);TemplateCopytoHost(status.data(),ctx.info.data(),batch,backend);for(int v:status)if(v)throw std::runtime_error("3D device LU failed with info="+std::to_string(v));}
-  for(int g=0;g<batch;g+=group)
-   CHECK_HIPBLAS(hipblasDgetriBatched(handle,n,reinterpret_cast<double**>(ap+g),n,ctx.pivots.data()+size_t(g)*n,reinterpret_cast<double**>(cp+g),n,ctx.info.data()+g,std::min(group,batch-g)));
-  if(ctx.validate){std::vector<int> status(batch);TemplateCopytoHost(status.data(),ctx.info.data(),batch,backend);for(int v:status)if(v)throw std::runtime_error("3D device inverse failed with info="+std::to_string(v));}
+  hipStream_t stream;CHECK_HIPBLAS(hipblasGetStream(handle,&stream));
+  if(!compositeMfmaInverse(a,ctx.pivots.data(),c,n,batch,stream)) {
+   for(int g=0;g<batch;g+=group)
+    CHECK_HIPBLAS(hipblasDgetriBatched(handle,n,reinterpret_cast<double**>(ap+g),n,ctx.pivots.data()+size_t(g)*n,reinterpret_cast<double**>(cp+g),n,ctx.info.data()+g,std::min(group,batch-g)));
+   if(ctx.validate){std::vector<int> status(batch);TemplateCopytoHost(status.data(),ctx.info.data(),batch,backend);for(int v:status)if(v)throw std::runtime_error("3D device inverse failed with info="+std::to_string(v));}
+  }
   ArrayCopy(a,c,n*n*batch);
   return;
  }

@@ -90,6 +90,18 @@ inline double parseNewtonGmresGrowth(const std::string& text) {
   return value;
 }
 
+// Whether a finished GMRES solve was poor (e.g. so a reused preconditioner is rebuilt).
+// limit is the iteration limit of this solve and nominal the configured one. A solve that
+// used up a schedule-reduced budget (limit < nominal) is not poor; any other solve that
+// reached its limit or missed tol is, and so is a non-finite one. finite is passed in so
+// callers can test finiteness in a way that survives -ffast-math.
+inline bool linearSolvePoor(bool finite, double relerr, double tol, long long iterations,
+                            long long limit, long long nominal) {
+  if (!finite) return true;
+  if (limit < nominal && iterations >= limit) return false;
+  return iterations >= limit || relerr > tol;
+}
+
 // Restores the configured GMRES limit on every exit from the nonlinear solve.
 template <class I> struct GmresLimitRestore {
   I& limit;

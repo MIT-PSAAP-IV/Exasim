@@ -150,6 +150,7 @@ struct PDE {
     int hybrid = 0;
     int compositehdg = 0;
     int compositebatchsize = 1024;
+    int compositeasmreuse = 0;  // keep the composite Schwarz inverse for this many setups (0: rebuild each)
     std::vector<int> compositebc;
     int tdep = 0;
     int wave = 0;
