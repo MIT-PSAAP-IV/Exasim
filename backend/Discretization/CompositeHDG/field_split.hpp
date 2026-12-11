@@ -77,7 +77,7 @@ struct Context {
  template<class C> static size_t plannedBytes(const C& c){
   const auto d=fieldsplit::dimensions(c);
   const size_t batch=c.meshsizes.neb,owned=c.meshsizes.ne1,nf=c.meshsizes.nf;
-  size_t bytes=8*(size_t(d.M)*d.M*batch+size_t(d.N)*d.M*batch+batch*size_t(d.work)+owned*d.P*size_t(d.Y)+nf*d.PF*size_t(d.Y)+2*size_t(d.M)*owned+batch*d.P*basisDoubles(d,c.components.ncw))+sizeof(int);
+  size_t bytes=8*(size_t(d.M)*d.M*batch+size_t(d.N)*d.M*batch+batch*size_t(d.work)+owned*d.P*size_t(d.Y)+nf*d.PF*size_t(d.Y)+2*size_t(std::max(d.N,d.M))*owned+batch*d.P*basisDoubles(d,c.components.ncw))+sizeof(int);
   if(d.basis==exasim::composite::modelBasis)bytes+=sizeof(int)*batch*d.P*d.NC;
 #ifdef HAVE_HIP
   bytes+=sizeof(int)*(pivotCount(d,batch)+inverseMatrices(d,batch))+sizeof(uintptr_t)*2*inverseMatrices(d,batch);
@@ -108,7 +108,8 @@ struct Context {
   // is overwritten until every group has been extracted and condensed.
   work=View("FS sequential field workspace",size_t(batch)*d.work);
   vy=View("FS volume basis",size_t(owned)*d.P*d.Y);ty=View("FS trace basis",size_t(c.meshsizes.nf)*d.PF*d.Y);
-  vecin=View("FS packed volume or trace input",size_t(d.M)*owned);vecout=View("FS packed output",size_t(d.M)*owned);
+  // Volume (N) and trace (M) vectors share these; either can be larger (N>M for quads at P>=4).
+  vecin=View("FS packed volume or trace input",size_t(std::max(d.N,d.M))*owned);vecout=View("FS packed output",size_t(std::max(d.N,d.M))*owned);
   thermal=View("FS basis workspace",size_t(batch)*d.P*basisDoubles(d,c.components.ncw));
   if(d.basis==exasim::composite::modelBasis)basisPivots=Kokkos::View<int*>("FS basis pivots",size_t(batch)*d.P*d.NC);
   asm_status=Kokkos::View<int*>("FS ASM validity",1);

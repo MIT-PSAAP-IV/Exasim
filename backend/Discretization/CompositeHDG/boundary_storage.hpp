@@ -62,10 +62,11 @@ struct BoundaryRows {
      throw std::invalid_argument("compositebc: boundary map exceeds allocation");
     buf.resize(stop-start);
     if(!buf.empty())TemplateCopytoHost(buf.data(),mesh.boufaces+start,stop-start,c.backend);
+    // Entries are localFace + faces*localElement (faces = nfe: 2*nd tensor, nd+1 simplex).
     for(int z:buf) {
-     if(z<0 || z/(2*d.nd)>=ranges[j].end-ranges[j].e1)
+     if(z<0 || z/d.faces>=ranges[j].end-ranges[j].e1)
       throw std::invalid_argument("compositebc: face outside its owned batch");
-     es[dest]=ranges[j].e1+z/(2*d.nd);fs[dest]=z%(2*d.nd);++dest;
+     es[dest]=ranges[j].e1+z/d.faces;fs[dest]=z%d.faces;++dest;
     }
    }
   }

@@ -70,9 +70,11 @@ struct Fixture {
   D=V("D",N*N);C=V("C",M*N);Ru=V("Ru",N);Rh=V("Rh",M);temp=V("temp",size_t(big)*big);ch=V("H",2*d.HS);cf=V("F",2*d.FS);be=V("ASM",2*d.HS+2);
   pivots.resize(big);res.ipiv=pivots.data();res.H=ch.data();res.F=cf.data();tmp.tempn=temp.data();
   u=V("udg",2*P*c.components.nc);uh=V("uh",NF*PF*NC);w=V("wdg",2*P);sol.udg=u.data();sol.uh=uh.data();sol.wdg=w.data();
-  Kokkos::parallel_for("state",u.extent(0),KOKKOS_LAMBDA(int i){u[i]=.3+.2*sin(.37*i);});
-  Kokkos::parallel_for("trace state",uh.extent(0),KOKKOS_LAMBDA(int i){uh[i]=.4+.2*cos(.29*i);});
-  Kokkos::parallel_for("w state",w.extent(0),KOKKOS_LAMBDA(int i){w[i]=1.+.1*i;});
+  // Local copies: a device lambda must not reach the views through this host object.
+  auto uv=u,uhv=uh,wv=w;
+  Kokkos::parallel_for("state",uv.extent(0),KOKKOS_LAMBDA(int i){uv[i]=.3+.2*sin(.37*i);});
+  Kokkos::parallel_for("trace state",uhv.extent(0),KOKKOS_LAMBDA(int i){uhv[i]=.4+.2*cos(.29*i);});
+  Kokkos::parallel_for("w state",wv.extent(0),KOKKOS_LAMBDA(int i){wv[i]=1.+.1*i;});
  }
  // Reacting-flow point data: positive mass fractions and thermal directions.
  std::vector<double> reactingY(size_t points,int ns)const{
@@ -151,10 +153,25 @@ int main(int argc,char** argv){
    {"reacting4-tet-p3",3,3,reactingFlowModel(107,3,4,1),false,0},
    {"split-tri-p3",2,3,splitModel(108,2,6,{{2,false},{1,true},{3,false}},testTransform),true,0},
    {"split-tet-p1",3,1,splitModel(109,3,7,{{4,false},{3,true}},testTransform),true,0},
+   // Volume nodes exceed trace nodes (N>M): 25 vs 20 per component on a P4 quadrilateral.
+   {"split1-quad-p4",2,4,splitModel(111,2,1,{{1,false}}),true},
+   {"reacting3-quad-p4",2,4,reactingFlowModel(112,2,3,0),false},
   };
   for(const auto& k:cases){
    Fixture f(k,blas);fieldsplit::Context ctx;ctx.init(f.c);
    check(ctx.bytes()==fieldsplit::Context::plannedBytes(f.c),std::string("allocation ledger ")+k.name);
+   check(ctx.vecin.extent(0)>=size_t(std::max(ctx.dims.N,ctx.dims.M))*f.c.meshsizes.ne1,"packed vectors hold volume and trace data");
+   {// compositebc face decoding on one two-element batch: entries are face + FACES*element.
+    auto cc=f.c;cc.meshsizes.neb=2;cc.compositeConfig.batch=2;cc.compositeConfig.boundaryCodes={1};
+    Int blocks[3]={1,2,0},prefix[2]={0,2};cc.eblks=blocks;cc.meshsizes.nbe=cc.meshsizes.nbe1=1;cc.meshsizes.maxnbc=1;cc.nboufaces=prefix;
+    Kokkos::View<int*> bfv("boundary faces",2);auto bh=Kokkos::create_mirror_view(bfv);bh(0)=f.FACES;bh(1)=f.FACES-1;Kokkos::deep_copy(bfv,bh);
+    meshstruct bm=f.mesh;bm.boufaces=bfv.data();bm.szboufaces=2;
+    fieldsplit::Context bc;bc.init(cc);bc.initBoundary(cc,bm);
+    check(bc.bytes()==fieldsplit::Context::plannedBytes(cc),"boundary allocation ledger");
+    auto el=Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),bc.boundary.elements);
+    auto fa=Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),bc.boundary.faces);
+    check(el.extent(0)==2&&el(0)==1&&fa(0)==0&&el(1)==0&&fa(1)==f.FACES-1,"compositebc face decoding");
+   }
    const bool reacting=k.model.basis==reactingFlow;const int ns=k.model.species;
    if(k.freezeBasis)fieldsplit::freeze(ctx,f.sol,f.app,f.c);else f.setBasis(ctx,ns,false);
    fieldsplit::selfCheck(ctx,f.sol,f.app,f.mesh,f.c,backend,false);
