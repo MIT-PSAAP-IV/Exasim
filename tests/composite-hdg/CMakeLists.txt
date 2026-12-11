@@ -150,3 +150,14 @@ if(TARGET Kokkos::kokkos AND NOT EXASIM_CUDA AND NOT EXASIM_HIP AND NOT EXASIM_F
     target_compile_options(composite_hdg_operator PRIVATE -O1 -fno-fast-math)
   endif()
 endif()
+
+# compositehdg / compositeasmreuse must agree across ranks before any composite collective.
+if(TARGET MPI::MPI_CXX AND MPIEXEC_EXECUTABLE)
+  add_executable(composite_hdg_rank_agreement "${CMAKE_CURRENT_SOURCE_DIR}/rank_agreement.cpp")
+  target_include_directories(composite_hdg_rank_agreement PRIVATE "${EXASIM_DIR}")
+  target_link_libraries(composite_hdg_rank_agreement PRIVATE MPI::MPI_CXX)
+  target_compile_features(composite_hdg_rank_agreement PRIVATE cxx_std_17)
+  add_test(NAME composite_hdg_rank_agreement COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2
+    ${MPIEXEC_PREFLAGS} $<TARGET_FILE:composite_hdg_rank_agreement> ${MPIEXEC_POSTFLAGS})
+  set_tests_properties(composite_hdg_rank_agreement PROPERTIES TIMEOUT 60 PROCESSORS 2)
+endif()

@@ -6,6 +6,7 @@
 // (gfx90a, gfx94x, gfx950). The forward pass skips leading panels that are exactly zero in
 // the permuted identity, so the result matches a dense triangular solve up to rounding.
 #pragma once
+#include <atomic>
 #include <cstring>
 #include <stdexcept>
 
@@ -92,14 +93,21 @@ void compositeMfmaInverse(const double* lu,const int* pivots,double* out) {
 }
 
 // True when the current device executes FP64 MFMA (CDNA2/CDNA3 and later).
+// Resolved for the active device on every call (cached per device ordinal): in a build
+// for several GPU targets the kernel body is empty on targets without FP64 MFMA, so an
+// answer cached from another device could skip the getri fallback.
 inline bool compositeMfmaDevice() {
-  static const bool value=[] {
-    int device=0;hipDeviceProp_t prop{};
-    if(hipGetDevice(&device)!=hipSuccess || hipGetDeviceProperties(&prop,device)!=hipSuccess)return false;
+  int device=0;
+  if(hipGetDevice(&device)!=hipSuccess)return false;
+  constexpr int cached=64;
+  static std::atomic<signed char> known[cached]={};   // 0 unknown, 1 yes, -1 no
+  if(device>=0 && device<cached){const signed char v=known[device].load(std::memory_order_relaxed);if(v)return v>0;}
+  hipDeviceProp_t prop{};
+  bool value=false;
+  if(hipGetDeviceProperties(&prop,device)==hipSuccess)
     for(const char* arch:{"gfx90a","gfx940","gfx941","gfx942","gfx950"})
-      if(std::strncmp(prop.gcnArchName,arch,std::strlen(arch))==0)return true;
-    return false;
-  }();
+      if(std::strncmp(prop.gcnArchName,arch,std::strlen(arch))==0)value=true;
+  if(device>=0 && device<cached)known[device].store(value?1:-1,std::memory_order_relaxed);
   return value;
 }
 

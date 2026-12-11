@@ -34,6 +34,11 @@ static std::vector<double> run(int n,int count,int group,const std::vector<doubl
  Kokkos::fence();Kokkos::deep_copy(h,a);hipblasDestroy(handle);
  return {h.data(),h.data()+h.extent(0)};
 }
+// Every per-matrix hipBLAS info value must be 0 before its output is used.
+static void checkInfo(const Kokkos::View<int*>& info,const char* what){
+ auto h=Kokkos::create_mirror_view(info);Kokkos::deep_copy(h,info);
+ for(size_t k=0;k<h.extent(0);++k)if(h(k))throw std::runtime_error(std::string(what)+" info="+std::to_string(h(k))+" for matrix "+std::to_string(k));
+}
 static std::vector<double> randomBlocks(int n,int count){
  std::vector<double> input(size_t(n)*n*count);unsigned s=12345u+n;
  auto rnd=[&]{s=s*1664525u+1013904223u;return double(s>>8)/double(1u<<24)-0.5;};
@@ -51,9 +56,11 @@ static std::vector<double> getriReference(int n,int count,const std::vector<doub
  Kokkos::parallel_for("ptr",count,KOKKOS_LAMBDA(int k){pa[k]=reinterpret_cast<uintptr_t>(A+size_t(k)*n*n);pc[k]=reinterpret_cast<uintptr_t>(C+size_t(k)*n*n);});
  Kokkos::fence();
  CHECK_HIPBLAS(hipblasDgetrfBatched(handle,n,reinterpret_cast<double**>(pa),n,piv.data(),info.data(),count));
+ Kokkos::fence();checkInfo(info,"reference getrf");
  hipEvent_t t0,t1;CHECK(hipEventCreate(&t0));CHECK(hipEventCreate(&t1));CHECK(hipEventRecord(t0,0));
  CHECK_HIPBLAS(hipblasDgetriBatched(handle,n,reinterpret_cast<double**>(pa),n,piv.data(),reinterpret_cast<double**>(pc),n,info.data(),count));
  CHECK(hipEventRecord(t1,0));CHECK(hipEventSynchronize(t1));CHECK(hipEventElapsedTime(&ms,t0,t1));
+ checkInfo(info,"reference getri");
  Kokkos::deep_copy(h,c);hipblasDestroy(handle);
  return {h.data(),h.data()+h.extent(0)};
 }
@@ -67,7 +74,7 @@ static std::vector<double> mfmaInverse(int n,int count,const std::vector<double>
  Kokkos::parallel_for("ptr",count,KOKKOS_LAMBDA(int k){pa[k]=reinterpret_cast<uintptr_t>(A+size_t(k)*n*n);});
  Kokkos::fence();
  CHECK_HIPBLAS(hipblasDgetrfBatched(handle,n,reinterpret_cast<double**>(pa),n,piv.data(),info.data(),count));
- CHECK(hipDeviceSynchronize());
+ CHECK(hipDeviceSynchronize());checkInfo(info,"MFMA input getrf");
  hipEvent_t t0,t1;CHECK(hipEventCreate(&t0));CHECK(hipEventCreate(&t1));CHECK(hipEventRecord(t0,0));
  const bool used=fieldsplit::compositeMfmaInverse(a.data(),piv.data(),c.data(),n,count,0);
  CHECK(hipEventRecord(t1,0));CHECK(hipEventSynchronize(t1));CHECK(hipEventElapsedTime(&ms,t0,t1));
@@ -82,10 +89,13 @@ int main(int argc,char** argv){Kokkos::initialize(argc,argv);int code=0;try{
   float tg=0.f,tm=0.f;const auto ref=getriReference(n,count,input,tg);const auto inv=mfmaInverse(n,count,input,tm);
   if(inv.empty()){check(!fieldsplit::compositeMfmaDevice(),"MFMA inverse declined a supported size");printf("COMPOSITE_MFMA_INVERSE n=%d skipped (no FP64 MFMA)\n",n);continue;}
   double diff=0.,worst=0.;
-  for(size_t i=0;i<inv.size();++i)diff=std::max(diff,std::abs(inv[i]-ref[i])/(1.+std::abs(ref[i])));
+  for(size_t i=0;i<inv.size();++i){
+   check(std::isfinite(inv[i])&&std::isfinite(ref[i]),"MFMA or getri inverse is not finite");  // std::max would drop a NaN
+   diff=std::max(diff,std::abs(inv[i]-ref[i])/(1.+std::abs(ref[i])));
+  }
   for(int k=0;k<count;k+=count/8) {
    const double* A=input.data()+size_t(k)*n*n;const double* X=inv.data()+size_t(k)*n*n;
-   for(int j=0;j<n;++j)for(int i=0;i<n;++i){double sum=0.;for(int l=0;l<n;++l)sum+=A[i+n*l]*X[l+n*j];worst=std::max(worst,std::abs(sum-(i==j?1.:0.)));}
+   for(int j=0;j<n;++j)for(int i=0;i<n;++i){double sum=0.;for(int l=0;l<n;++l)sum+=A[i+n*l]*X[l+n*j];check(std::isfinite(sum),"MFMA AX is not finite");worst=std::max(worst,std::abs(sum-(i==j?1.:0.)));}
   }
   printf("COMPOSITE_MFMA_INVERSE n=%d matrices=%d max_rel_diff_vs_getri=%.3e max|AX-I|=%.3e getri_ms=%.3f mfma_ms=%.3f\n",n,count,diff,worst,tg,tm);
   check(diff<1.e-10,"MFMA inverse differs from getri");check(worst<1.e-8,"MFMA inverse residual");

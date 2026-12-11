@@ -289,13 +289,13 @@ SolveStatus CNonlinearSolver<M>::NewtonSolver(ofstream &out, Int N, Int spatialS
         solv.linearSolve(residual, assembler, disc, prec, out, N, spatialScheme, it, backend);
         {
           // A poor solve asks a reused composite Schwarz inverse (compositeasmreuse) to be
-          // rebuilt at the next setup. A solve stopped early by the GMRES schedule is not poor.
+          // rebuilt at the next setup. Only a solve that used up a schedule-reduced budget is
+          // exempt; a breakdown below the cap that misses the tolerance is poor.
           const auto& sp = disc.common.solverparams;
           const double tol = std::min(0.1, double(sp.linearSolverTol*solv.state.linearSolverTolFactor));
-          const bool scheduled = gmresCap.enabled() && sp.linearSolverMaxIter < gmresLimit.nominal;
           const double relerr = solv.state.linearSolverRelError;
-          disc.common.asmRefreshRequested = !is_finite_bitwise(relerr) ||
-              (!scheduled && (solv.state.linearSolverIter >= sp.linearSolverMaxIter || relerr > tol));
+          disc.common.asmRefreshRequested = exasim::linearSolvePoor(is_finite_bitwise(relerr), relerr, tol,
+              solv.state.linearSolverIter, sp.linearSolverMaxIter, gmresLimit.nominal);
         }
 
         // int npf = disc.common.grid.npf;
