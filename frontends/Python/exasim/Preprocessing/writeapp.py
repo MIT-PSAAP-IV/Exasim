@@ -48,9 +48,12 @@ def writeapp(app,filename):
     app['problem'] = concatenate([tmp, app['problem']]);
     tmp = array([app['time'], app['dae_alpha'], app['dae_beta'], app['dae_gamma'], app['dae_epsilon']])    
     app['factor'] = concatenate([tmp, app['factor']]);
-    # solversparam[4..5]: optional Newton GMRES schedule (NewtonGMRESfirst, NewtonGMRESgrowth).
-    tmp = array([app['NLtol'], app['linearsolvertol'], app['matvectol'], app['NLparam'], app.get('NewtonGMRESfirst', 0), app.get('NewtonGMRESgrowth', 0.0)]);
-    app['solversparam'] = concatenate([tmp, app['solversparam']]);
+    tmp = array([app['NLtol'], app['linearsolvertol'], app['matvectol'], app['NLparam']]);
+    # Optional Newton GMRES schedule: a marked trailer [first, growth, -9876543] after any
+    # user extras, written only when configured (backend/Solution/newton_gmres_cap.hpp).
+    ngfirst = app.get('NewtonGMRESfirst', 0); nggrowth = app.get('NewtonGMRESgrowth', 0.0);
+    trailer = array([ngfirst, nggrowth, -9876543.0]) if (ngfirst != 0 or nggrowth != 0) else array([]);
+    app['solversparam'] = concatenate([tmp, app['solversparam'], trailer]);
 
     app['flag'] = array(app['flag']).flatten('F');
     app['problem'] = array(app['problem']);

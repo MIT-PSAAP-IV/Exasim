@@ -42,9 +42,13 @@ app.problem  = [app.hybrid appname app.temporalscheme app.torder app.nstage app.
                app.coupledinterface app.coupledcondition app.coupledboundarycondition app.AVdistfunction ...
                app.stgchem app.uniformrefinementlevel app.interfacetype app.problem];
 app.factor = [app.time app.dae_alpha app.dae_beta app.dae_gamma app.dae_epsilon app.factor];           
-% solversparam[4..5] (zero-based): optional Newton GMRES schedule (NewtonGMRESfirst, NewtonGMRESgrowth).
-app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam ...
-                    app.NewtonGMRESfirst app.NewtonGMRESgrowth app.solversparam];
+% Optional Newton GMRES schedule: a marked trailer [first, growth, -9876543] after any
+% user extras, written only when configured (backend/Solution/newton_gmres_cap.hpp).
+ngtrailer = [];
+if app.NewtonGMRESfirst ~= 0 || app.NewtonGMRESgrowth ~= 0
+    ngtrailer = [app.NewtonGMRESfirst app.NewtonGMRESgrowth -9876543];
+end
+app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam app.solversparam(:)' ngtrailer];
 
 ndims = zeros(40,1);
 ndims(1) = app.mpiprocs;  % number of processors

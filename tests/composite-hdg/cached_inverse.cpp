@@ -1,6 +1,7 @@
 #include <exasim/operators.hpp>
 #include <backend/Discretization/CompositeHDG/operator_check.hpp>
 #include <cassert>
+#include <cmath>
 #ifndef COMPOSITE_TEST_DIM
 #define COMPOSITE_TEST_DIM 3
 #endif
@@ -45,10 +46,14 @@ int main(int argc,char** argv){Kokkos::initialize(argc,argv);int code=0;try{
     const double* A=input.data()+size_t(k)*n*n;const double* X=inv.data()+size_t(k)*n*n;
     for(int j=0;j<n;++j)for(int i=0;i<n;++i){
      double sum=0.;for(int l=0;l<n;++l)sum+=A[i+n*l]*X[l+n*j];
+     check(std::isfinite(sum),"cached inverse is not finite");  // std::max would drop a NaN
      worst=std::max(worst,std::abs(sum-(i==j?1.:0.)));
     }
    }
-   for(size_t i=0;i<inv.size();++i)spread=std::max(spread,std::abs(inv[i]-whole[i])/(1.+std::abs(whole[i])));
+   for(size_t i=0;i<inv.size();++i){
+    check(std::isfinite(inv[i])&&std::isfinite(whole[i]),"cached inverse is not finite");
+    spread=std::max(spread,std::abs(inv[i]-whole[i])/(1.+std::abs(whole[i])));
+   }
   }
   printf("COMPOSITE_CACHED_INVERSE n=%d matrices=%d max|AX-I|=%.3e max_group_spread=%.3e\n",n,count,worst,spread);
   check(worst<1.e-8,"cached inverse residual");check(spread<1.e-8,"cached inverse depends on group size");

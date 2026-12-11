@@ -61,6 +61,7 @@
 
 #include <cmath>
 #include "../../include/composite_config.hpp"
+#include "../../backend/Solution/newton_gmres_cap.hpp"
 
 // Struct to hold all parsed input parameters
 struct InputParams {
@@ -391,6 +392,17 @@ InputParams parseInputFile(const std::string& filename, int mpirank=0)
             params.intParams[key] = exasim::composite::parseInteger(
                 value, key.c_str(), key == "compositehdg" ? 0 : 1,
                 key == "compositehdg" ? 1 : 2147483647);
+            markFound(key);
+        }
+        else if (key == "NewtonGMRESfirst") {
+            const std::string value = full.substr(equals + 1, full.find(';', equals) - equals - 1);
+            params.intParams[key] = exasim::composite::parseInteger(
+                value, "NewtonGMRESfirst", 0, exasim::kNewtonGmresFirstMax);
+            markFound(key);
+        }
+        else if (key == "NewtonGMRESgrowth") {
+            const std::string value = full.substr(equals + 1, full.find(';', equals) - equals - 1);
+            params.doubleParams[key] = exasim::parseNewtonGmresGrowth(value);
             markFound(key);
         }
         else if (key == "interactionfile") {
@@ -1015,8 +1027,6 @@ PDE initializePDE(InputParams& params, int mpirank=0)
     }
     if (params.doubleParams.count("NewtonGMRESgrowth"))
         pde.NewtonGMRESgrowth = params.doubleParams["NewtonGMRESgrowth"];
-    else if (params.intParams.count("NewtonGMRESgrowth"))
-        pde.NewtonGMRESgrowth = static_cast<double>(params.intParams["NewtonGMRESgrowth"]);
     if (params.intParams.count("GMRESrestart")) {
         pde.GMRESrestart = params.intParams["GMRESrestart"];
     }
@@ -1272,8 +1282,8 @@ PDE initializePDE(InputParams& params, int mpirank=0)
         pde.stgchem, pde.uniformrefinementlevel, pde.interfacetype
     );
     pde.factor = {pde.time, pde.dae_alpha, pde.dae_beta, pde.dae_gamma, pde.dae_epsilon};    
-    pde.solversparam = {pde.NewtonTol, pde.GMREStol, pde.matvectol, pde.NLparam,
-                        static_cast<double>(pde.NewtonGMRESfirst), pde.NewtonGMRESgrowth};
+    pde.solversparam = {pde.NewtonTol, pde.GMREStol, pde.matvectol, pde.NLparam};
+    exasim::appendNewtonGmres(pde.solversparam, pde.NewtonGMRESfirst, pde.NewtonGMRESgrowth);
     
                     
     // Honor explicit exasimpath values verbatim. Installed layouts commonly live
