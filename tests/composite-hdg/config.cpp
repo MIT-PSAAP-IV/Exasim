@@ -38,7 +38,8 @@ int main() {
     Master master;
     master.ndims[0] = 3; master.ndims[1] = 1; master.ndims[3] = 2;
     master.ndims[5] = 27; master.ndims[6] = 9;
-    for (int cap : {1, 127, 128, 256, 512, 1024, 2048, 4096, 6928}) {
+    // Largest cap: full batch H and F (486^2 + 243*486 doubles per element) stay int32-indexable.
+    for (int cap : {1, 127, 128, 256, 512, 1024, 2048, 4096, 6061}) {
         app.ndims[24] = cap;
         require(decode(app).enabled && decode(app).batch == cap);
         validateShape<double>(decode(app), app, master);
@@ -54,7 +55,7 @@ int main() {
     }
     app.ndims[24] = 0; // Old zero-filled reserved slots retain the default.
     require(decode(app).batch == 1024);
-    for (int cap : {6929, 8192, 2147483647}) {
+    for (int cap : {6062, 8192, 2147483647}) {
         app.ndims[24] = cap;
         rejects([&] { validateShape<double>(decode(app), app, master); });
     }
@@ -110,7 +111,7 @@ int main() {
     app.ndims[9]=13; app.ndims[10]=8; app.ndims[11]=2;
     master.ndims[5]=9; master.ndims[6]=3;
     validateShape<double>(decode(app),app,master);
-    for(int slot : {5,6,7,9,10,11,13}) {
+    for(int slot : {5,6,7,10,11,13}) {
         ++app.ndims[slot];
         rejects([&] { validateShape<double>(decode(app),app,master); });
         --app.ndims[slot];
@@ -120,13 +121,21 @@ int main() {
         rejects([&] { validateShape<double>(decode(app),app,master); });
         ++master.ndims[slot];
     }
+    // P2 triangles: six element nodes and three face nodes; tensor counts and unknown
+    // element families are rejected.
+    master.ndims[1]=0; master.ndims[5]=6;
+    validateShape<double>(decode(app),app,master);
+    master.ndims[5]=9; rejects([&] { validateShape<double>(decode(app),app,master); });
+    master.ndims[5]=6; master.ndims[1]=2; rejects([&] { validateShape<double>(decode(app),app,master); });
+    master.ndims[1]=1; master.ndims[5]=9;
     app.ndims[23] = 0;
     validateShape<float>(decode(app), app, master); // No shape restriction when off.
     require(count(2147483647, "edge") == 2147483647);
     rejects([] { count(2147483648ULL, "edge"); });
-    checkTemporaryCounts(1024, 13257, 2048, 0, 64, 16);
-    rejects([] { checkTemporaryCounts(-1, 1, 1, 0, 64, 16); });
-    rejects([] { checkTemporaryCounts(1024, 3000000, 2048, 0, 64, 16); });
+    const auto d3 = dimensions<3>();
+    checkTemporaryCounts(d3, 1024, 13257, 2048, 0, 64, 16);
+    rejects([&] { checkTemporaryCounts(d3, -1, 1, 1, 0, 64, 16); });
+    rejects([&] { checkTemporaryCounts(d3, 1024, 3000000, 2048, 0, 64, 16); });
     for (const char* text : {"0", "-1", "1024.5", "NaN", "Inf", "-Inf",
                              "2147483648", "1e1000", "1024oops", "[1024]", "\"1024\"", ""})
         rejects([&] { parseInteger(text, "compositebatchsize", 1, 2147483647); });

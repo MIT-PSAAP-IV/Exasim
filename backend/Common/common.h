@@ -797,6 +797,8 @@ struct AppNdims {
 template <class T = ::dstype, class I = ::Int>
 struct appstructT {
     using dstype = T; using Int = I;
+    // Composite split resolved from the model contract by readInput (not stored in app.bin).
+    exasim::composite::Split compositeSplit{};
     Int *lsize=nullptr;
     Int *nsize=nullptr;  // data size
     Int *ndims=nullptr;  // dimensions
