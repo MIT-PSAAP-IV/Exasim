@@ -12,7 +12,10 @@
 #include <type_traits>
 
 namespace exasim::composite {
-struct Config { bool enabled=false; int batch=1024; std::vector<int> boundaryCodes; };
+// asmReuse (compositeasmreuse, app.ndims[26]): keep the FP32 Schwarz inverse for this many
+// preconditioner setups; 0 rebuilds it at every setup.
+constexpr int maxAsmReuse=1000;
+struct Config { bool enabled=false; int batch=1024; int asmReuse=0; std::vector<int> boundaryCodes; };
 template<int D> struct Shape {
     static_assert(D == 2 || D == 3);
     static constexpr int nd=D, P=D==2?9:27, PF=D==2?3:9, faces=2*D;
@@ -159,6 +162,7 @@ template<class App> Config decode(const App& app) {
     auto config=decodeValues(app.nsize[0]>23?app.ndims[23]:0,
                              app.nsize[0]>24?app.ndims[24]:0);
     config.boundaryCodes=decodeBoundaryCodes(app.ndims,app.nsize[0]);
+    config.asmReuse=app.nsize[0]>26?integer(app.ndims[26],"compositeasmreuse",0,maxAsmReuse):0;
     return config;
 }
 // Call only on host-resident app metadata (before GPU staging/allocation).

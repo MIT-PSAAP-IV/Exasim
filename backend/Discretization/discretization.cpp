@@ -65,6 +65,9 @@
 #include "wallmodelbuild.h"     // CWallModel decl, used by the constructor
 #include "ioutilities.cpp"
 #include "CompositeHDG/field_split.hpp"
+#ifdef HAVE_MPI
+#include "CompositeHDG/rank_agreement.hpp"
+#endif
 #include "../PointLocator/pointlocator.h"
 
 // #ifdef HAVE_TEXT2CODE
@@ -808,6 +811,11 @@ void CDiscretizationT<T, I>::finalizeConstruction(Int backend, ExasimExecutionMo
         res.szK=fieldsplit::checkedStorage(std::max<uint64_t>((nv*nv+nv*nq+nt*nq+nt*nv)*neb,uint64_t(res.szP)+res.szV),"K arena");
         res.szipiv = max(max(npf*nfe,npe)*ncu*neb, ncu*npf*common.meshsizes.nfb);
 
+#ifdef HAVE_MPI
+        // Every rank, before any composite collective: compositehdg and compositeasmreuse
+        // must agree, or a rank could skip a collective its peers enter.
+        fieldsplit::checkRankAgreement(int(common.compositeConfig.enabled),common.compositeConfig.asmReuse,EXASIM_COMM_LOCAL);
+#endif
         if(common.compositeConfig.enabled) {
           const size_t contextBytes=fieldsplit::Context::plannedBytes(common);
           const size_t requiredBytes=8*(res.szH+res.szF+res.szK)+sizeof(Int)*size_t(res.szipiv)+contextBytes;

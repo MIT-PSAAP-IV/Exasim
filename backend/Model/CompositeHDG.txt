@@ -15,6 +15,24 @@ Legacy app.bin files whose reserved size slot is zero retain the default 1024.
 Changing this cap trades temporary memory against dense-kernel throughput; it
 does not reduce the number of elements or the chemistry equations.
 
+Schwarz inverse reuse
+---------------------
+    pde.compositeasmreuse = 6;
+
+The default 0 rebuilds the elemental additive Schwarz inverse at every
+preconditioner setup. With N > 0 the FP32 inverse is kept for N setups, across
+Newton iterations, DIRK stages and time steps, together with the trace basis it was
+built in, and is rebuilt early after a poor linear solve (non-finite residual, the
+GMRES iteration limit reached, or the target tolerance missed). A solve stopped by the
+NewtonGMRESfirst/NewtonGMRESgrowth schedule is not counted as poor. The inverse is
+an approximation of the current Jacobian while it is reused, so GMRES iteration
+counts can rise; the nonlinear and linear tolerances are unchanged. The kept inverse
+needs 4*HS bytes per owned element (338 KB in 3D) beyond the standard workspace.
+
+On HIP GPUs with FP64 MFMA (gfx90a, gfx94x, gfx950) the batched block inverses
+are formed from the hipBLAS LU factors by an MFMA triangular-solve kernel instead
+of hipBLAS getri; other devices keep getri.
+
 Support is double-state CNS5air with elemental additive Schwarz: two-dimensional
 P2 quadrilaterals (8 conserved fields) or three-dimensional P2 hexahedra
 (9 conserved fields). The 2D extension has serial CPU and two-rank MPI validation

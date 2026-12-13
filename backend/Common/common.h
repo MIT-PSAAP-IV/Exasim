@@ -790,7 +790,7 @@ struct AppNdims {
         nvqoi    = 18, // volume quantities of interest
         ncm      = 19, // components of the physical-state monitor
         nsurfq = 20, // SurfaceQuantities (zero in older inputs)
-        compositehdg = 23, compositebatchsize = 24, compositebc_count = 25
+        compositehdg = 23, compositebatchsize = 24, compositebc_count = 25, compositeasmreuse = 26
     };
 };
 
@@ -2384,6 +2384,7 @@ struct commonstructT {
     meshsizesstruct meshsizes;              // mesh partition element/face/block counts (see above)
     exasim::composite::Config compositeConfig;
     fieldsplit::Context* composite = nullptr; // non-owning; CDiscretization owns it
+    bool asmRefreshRequested = false; // set after a poor linear solve; composite ASM reuse rebuilds next setup
     gridstruct grid;                        // reference-element/discretization sizes (see above)
     componentsstruct components;            // DG-field component counts (see above)
     solutionlayoutstruct layout;            // model-local solution layout: field counts + names (G4)

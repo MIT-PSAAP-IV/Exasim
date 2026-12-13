@@ -127,6 +127,13 @@ void readappstruct(string filename, appstruct &app)
             slot == AppNdims::compositehdg ? "compositehdg" : "compositebatchsize",
             0, slot == AppNdims::compositehdg ? 1 : std::numeric_limits<int>::max());
     }
+    if (app.nsize[0] > AppNdims::compositeasmreuse) {
+        in.seekg(ndimsStart + std::streamoff(AppNdims::compositeasmreuse) * std::streamoff(sizeof(double)));
+        double rawSetting = 0.0;
+        in.read(reinterpret_cast<char*>(&rawSetting), sizeof(double));
+        if (!in) error("unable to read app.bin composite HDG setting");
+        exasim::composite::integer(rawSetting, "compositeasmreuse", 0, exasim::composite::maxAsmReuse);
+    }
     in.seekg(ndimsStart);
     exasim::composite::validateBoundaryHeader(in, app.nsize[0]);
     app.ndims = readiarrayfromdouble(in, app.nsize[0]);

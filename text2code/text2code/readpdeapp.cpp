@@ -387,11 +387,11 @@ InputParams parseInputFile(const std::string& filename, int mpirank=0)
                 full.substr(equals + 1, full.find(';', equals) - equals - 1));
             markFound(key);
         }
-        else if (key == "compositehdg" || key == "compositebatchsize") {
+        else if (key == "compositehdg" || key == "compositebatchsize" || key == "compositeasmreuse") {
             const std::string value = full.substr(equals + 1, full.find(';', equals) - equals - 1);
             params.intParams[key] = exasim::composite::parseInteger(
-                value, key.c_str(), key == "compositehdg" ? 0 : 1,
-                key == "compositehdg" ? 1 : 2147483647);
+                value, key.c_str(), key == "compositebatchsize" ? 1 : 0,
+                key == "compositehdg" ? 1 : key == "compositeasmreuse" ? exasim::composite::maxAsmReuse : 2147483647);
             markFound(key);
         }
         else if (key == "NewtonGMRESfirst") {
@@ -617,6 +617,7 @@ struct PDE {
     int hybrid = 0;
     int compositehdg = 0;
     int compositebatchsize = 1024;
+    int compositeasmreuse = 0;  // keep the composite Schwarz inverse for this many setups (0: rebuild each)
     std::vector<int> compositebc;
     int tdep = 0;
     int wave = 0;
@@ -1251,13 +1252,15 @@ PDE initializePDE(InputParams& params, int mpirank=0)
             
     pde.compositebc = exasim::composite::boundaryCodes(params.compositebc);
     for (auto item : {std::make_pair("compositehdg", &pde.compositehdg),
-                      std::make_pair("compositebatchsize", &pde.compositebatchsize)}) {
+                      std::make_pair("compositebatchsize", &pde.compositebatchsize),
+                      std::make_pair("compositeasmreuse", &pde.compositeasmreuse)}) {
         double value = *item.second;
         if (params.intParams.count(item.first)) value = params.intParams[item.first];
         if (params.doubleParams.count(item.first)) value = params.doubleParams[item.first];
         *item.second = exasim::composite::integer(value, item.first,
-            item.second == &pde.compositehdg ? 0 : 1,
-            item.second == &pde.compositehdg ? 1 : 2147483647);
+            item.second == &pde.compositebatchsize ? 1 : 0,
+            item.second == &pde.compositehdg ? 1 :
+            item.second == &pde.compositeasmreuse ? exasim::composite::maxAsmReuse : 2147483647);
     }
     // Composite mode does not support the nonmatching interface path.
     if (pde.compositehdg &&
@@ -1391,6 +1394,7 @@ void writepde(const PDE& pde, const std::string& filename)
     ndims[23] = exasim::composite::integer(pde.compositehdg, "compositehdg", 0, 1);
     ndims[24] = exasim::composite::integer(pde.compositebatchsize, "compositebatchsize", 1, 2147483647);
     exasim::composite::encodeBoundaryCodes(ndims,pde.compositebc);
+    ndims[26] = exasim::composite::integer(pde.compositeasmreuse, "compositeasmreuse", 0, exasim::composite::maxAsmReuse);
 
     std::vector<double> nsize(30, 0.0);
     nsize[0] = ndims.size();
