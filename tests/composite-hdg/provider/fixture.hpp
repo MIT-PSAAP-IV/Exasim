@@ -18,6 +18,7 @@ inline ExasimDriverABI fixtureABI() {
     abi.ncw = 1;
     abi.hdgjac.HdgFlux = fixtureJac;
     abi.hdgjac.HdgSource = fixtureJac;
+    abi.hdgjac.HdgTdfunc = fixtureJac;
     abi.hdgjac.HdgSourcew = fixtureJac;
     return abi;
 }

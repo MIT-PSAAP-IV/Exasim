@@ -40,8 +40,10 @@ dead flux scratch, which is reset before flux evaluation. No new numerical
 allocation, communication, host staging or global unknown is introduced.
 
 Hand-written C++ models with state-dependent `tdfunc` must supply
-`tdfunc_jac_uq` and `tdfunc_jac_w`. Their zero defaults apply only to
-unknown-independent coefficients. Native symbolic frontends generate these
+`tdfunc_jac_uq` and, when auxiliary fields are present, `tdfunc_jac_w`.
+A custom coefficient independent of the unknowns can instead declare
+`static constexpr bool tdfunc_state_independent = true`. HDG assembly diagnoses
+a custom coefficient with neither declaration nor partials. Native symbolic frontends generate these
 partials automatically; existing `mass` model-function signatures are unchanged.
 
 ## Compatibility
@@ -52,7 +54,14 @@ partials automatically; existing `mass` model-function signatures are unchanged.
 - Unknown-independent mass has zero additional partials; focused tests check
   the old arithmetic bitwise on CPU Serial.
 - Provider ABI version is **7**. Rebuild Exasim libraries and regenerate/rebuild
-  application providers together; old binary providers are not compatible.
+  application providers together. Old binary providers are incompatible.
+- Older prebuilt kernel sources can be rebuilt for steady, identity-mass, and
+  residual-only runs. If HDG assembly requests mass partials, regenerate with a
+  current frontend or Text2Code and rebuild the provider.
+- Regenerate legacy multi-model frontend inputs with the current frontend.
+  Older `app.bin` files can contain raw slot IDs where current frontend
+  providers expect external model IDs (for example, 101 for slot 1). Built-in
+  fallback is disabled for these providers.
 - Checked-in legacy built-ins 1--15 have audited unknown-independent mass
   coefficients (model 5 depends on geometry/time/parameters). The CMake
   fallback adapter is restricted to those directories, not custom models.
@@ -72,7 +81,9 @@ configured build and its generator; no existing installation needs overwriting.
 `mass_jacobian` compares all assembled Q1 element `D/B` columns with centered
 finite differences at two perturbation sizes. It includes nonzero source and
 flux terms, constant mass, own/cross-primary dependence, gradient dependence,
-and ordinary local-`w` elimination. It also checks residual parity, scratch
+and ordinary local-`w` elimination. A separate 2D check exercises every primary and gradient column in the mass
+update with no auxiliary state.
+It also checks residual parity, scratch
 canaries, constant-coefficient arithmetic and identity-mass preservation.
 
 ## Original source-branch verification

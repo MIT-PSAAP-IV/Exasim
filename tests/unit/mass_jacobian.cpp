@@ -218,6 +218,63 @@ void checkConstantArithmetic()
             std::memcmp(oldW.data(),actualW.data(),4*sizeof(dstype))==0,
             "constant mass changed existing floating-point arithmetic");
 }
+struct MissingMassPartials : exasim::ModelDefaults<MissingMassPartials> {
+    static constexpr int nd = 2, ncu = 1, ncw = 0, nparam = 0;
+    KOKKOS_INLINE_FUNCTION static void tdfunc(dstype* value, const dstype*, const dstype* uq,
+            const dstype*, const dstype*, const dstype*, const dstype*, dstype)
+    {
+        value[0] = 1 + uq[0];
+    }
+};
+
+void checkMissingMassPartials()
+{
+    try {
+        exasim::hdg_tdfunc_kernel<MissingMassPartials>(
+            static_cast<dstype*>(nullptr), static_cast<dstype*>(nullptr),
+            static_cast<dstype*>(nullptr), static_cast<const dstype*>(nullptr),
+            static_cast<const dstype*>(nullptr), static_cast<const dstype*>(nullptr),
+            static_cast<const dstype*>(nullptr), static_cast<const dstype*>(nullptr),
+            static_cast<const dstype*>(nullptr), dstype(0), 0, 0, 0, 0, 0, 0, 0, 0);
+    } catch (const std::logic_error&) {
+        return;
+    }
+    require(false, "custom mass without partials was accepted");
+}
+
+// Exercise every column of two primary fields and their 2D gradients.
+void checkTwoDimensionalMassLayout()
+{
+    constexpr int points = 3, states = 2, columns = states * (1 + 2);
+    constexpr int rows = points * states;
+    constexpr dstype factor = 2;
+    std::vector<dstype> source(rows), stage(rows), uq(points * columns);
+    std::vector<dstype> mass(rows), massPartials(rows * columns);
+    std::vector<dstype> jacobian(rows * columns, 0);
+    for (int row = 0; row < rows; ++row) {
+        stage[row] = row + 3;
+        uq[row] = .25 * row;
+        mass[row] = row + 1;
+    }
+    for (int k = 0; k < rows * columns; ++k)
+        massPartials[k] = .125 * (k + 1);
+
+    ApplyMassTime(source.data(), jacobian.data(), static_cast<dstype*>(nullptr),
+        mass.data(), massPartials.data(), static_cast<const dstype*>(nullptr),
+        stage.data(), uq.data(), factor, points, states, columns, 0);
+    Kokkos::fence();
+
+    for (int row = 0; row < rows; ++row) {
+        const dstype rate = stage[row] - factor * uq[row];
+        require(source[row] == rate * mass[row], "2D mass residual layout");
+        for (int column = 0; column < columns; ++column) {
+            const int index = row + rows * column;
+            const dstype diagonal = row / points == column ? -factor * mass[row] : 0;
+            require(jacobian[index] == diagonal + rate * massPartials[index],
+                    "2D mass Jacobian layout");
+        }
+    }
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -229,6 +286,7 @@ int main(int argc, char** argv)
         checkJacobian<2>("cross u"); checkJacobian<3>("q");
         checkJacobian<4>("eliminated w");
         checkIdentityPreservation(); checkConstantArithmetic();
+        checkTwoDimensionalMassLayout(); checkMissingMassPartials();
         std::cout<<"mass Jacobian regression PASS\n";
     } catch(const std::exception& error) {
         std::cerr<<error.what()<<'\n'; result=1;

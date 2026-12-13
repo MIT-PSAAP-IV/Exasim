@@ -51,7 +51,10 @@ using ::PdeModel;
 
 #include "HdgFlux.cpp"
 #include "HdgSource.cpp"
+#if __has_include("HdgTdfunc.cpp")
 #include "HdgTdfunc.cpp"
+#define EXASIM_USER_HAS_MASS_JACOBIAN 1
+#endif
 #include "HdgMaterialstate.cpp"
 #include "HdgSourcew.cpp"
 #include "HdgSourcewonly.cpp"
@@ -112,7 +115,10 @@ const ExasimDriverABI& getUserDefinedExasimDriverABI()
 
         value.hdgjac.HdgFlux = &user_defined_source::HdgFlux;
         value.hdgjac.HdgSource = &user_defined_source::HdgSource;
+#ifdef EXASIM_USER_HAS_MASS_JACOBIAN
         value.hdgjac.HdgTdfunc = &user_defined_source::KokkosTdfunc;
+#undef EXASIM_USER_HAS_MASS_JACOBIAN
+#endif
         value.hdgjac.HdgMaterialstate = &user_defined_source::HdgMaterialstate;
         value.hdgjac.HdgSourcew = &user_defined_source::HdgSourcew;
         value.hdgjac.HdgSourcewonly = &user_defined_source::HdgSourcewonly;

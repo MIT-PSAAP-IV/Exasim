@@ -287,6 +287,7 @@ struct ExasimDriverABI {
     struct HdgJacDriverABI {        // HDG pointwise jacobians
         HdgElementJacFn            HdgFlux        = nullptr;
         HdgElementJacFn            HdgSource      = nullptr;
+        // Optional for providers that do not use a nontrivial HDG time coefficient.
         HdgElementJacFn            HdgTdfunc      = nullptr;
         HdgMaterialstateFn         HdgMaterialstate = nullptr;
         HdgElementJacFn            HdgSourcew     = nullptr;

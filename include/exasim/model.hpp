@@ -904,6 +904,18 @@ inline constexpr bool is_model_v = detail::has_required_constants<M>::value;
 // zero-fill defaults for every optional method, a model deriving ModelDefaults satisfies all of
 // these — their value is precise diagnostics + self-documenting each kernel's required surface.
 namespace detail {
+template<class M, class = void>
+inline constexpr bool mass_state_independent_v = false;
+template<class M>
+inline constexpr bool mass_state_independent_v<M, std::void_t<decltype(M::tdfunc_state_independent)>> =
+    M::tdfunc_state_independent;
+
+template<class M, class Defaults>
+inline constexpr bool has_explicit_mass_partials_v =
+    mass_state_independent_v<M> || &M::tdfunc == &Defaults::tdfunc ||
+    (&M::tdfunc_jac_uq != &Defaults::tdfunc_jac_uq &&
+     (M::ncw == 0 || &M::tdfunc_jac_w != &Defaults::tdfunc_jac_w));
+
 #define EXASIM_HAS_METHOD(name) \
     template <class, class = void> struct has_##name : std::false_type {}; \
     template <class M> struct has_##name<M, std::void_t<decltype(&M::name)>> : std::true_type {}

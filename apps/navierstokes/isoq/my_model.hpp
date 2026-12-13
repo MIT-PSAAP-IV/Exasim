@@ -128,6 +128,8 @@ struct PdeModel : ModelDefaults<PdeModel> {
         f[3] = -x0*(uq2*(x12 + x2*uq3) + v0*uq11 + x3*x20 + x8*x14*mu0*(-uq8*x11 + x6*uq0*(uq11 - uq0*(x5*x8*uq1 + x8*uq2*x15) - x9*uq8))/(x6*mu2));
     }
 
+    static constexpr bool tdfunc_state_independent = true;
+
     KOKKOS_INLINE_FUNCTION static
     void tdfunc(double f[], const double x[], const double uq[], const double v[], const double w[], const double mu[], const double uinf[], double t) {
 

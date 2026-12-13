@@ -7,6 +7,11 @@ static void HdgTdfuncTemplate(dstype* f, dstype* f_udg, dstype* f_wdg,
         const int nc, const int ncu, const int nd, const int ncx,
         const int nco, const int ncw)
 {
+    using Defaults = std::conditional_t<std::is_base_of_v<::ModelDefaults<Model>, Model>,
+        ::ModelDefaults<Model>, exasim::VolumeDefaults<Model,dstype>>;
+    if constexpr (!exasim::detail::has_explicit_mass_partials_v<Model, Defaults>)
+        throw std::logic_error("Custom HDG tdfunc requires mass Jacobians or tdfunc_state_independent=true");
+
     (void)modelnumber; (void)nc; (void)ncu; (void)nd;
     (void)ncx; (void)nco; (void)ncw;
     Kokkos::parallel_for("HdgTdfunc", ng, KOKKOS_LAMBDA(const size_t i) {

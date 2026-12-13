@@ -56,6 +56,8 @@ struct PdeModel : ModelDefaults<PdeModel> {
         f[1] = x5 + x4*(-x2 + 1.0*x3*mu1);
     }
 
+    static constexpr bool tdfunc_state_independent = true;
+
     KOKKOS_INLINE_FUNCTION static
     void tdfunc(dstype f[], const dstype x[], const dstype uq[], const dstype v[], const dstype w[], const dstype mu[], const dstype uinf[], dstype t) {
 

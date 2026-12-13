@@ -8,6 +8,7 @@
 #pragma once
 
 #include <Kokkos_Core.hpp>
+#include <stdexcept>
 
 #include "../common.h"
 #include "../model.hpp"
@@ -52,6 +53,9 @@ void hdg_tdfunc_kernel(T* f, T* f_udg, T* f_wdg,
                        int /*nco*/, int /*ncw*/)
 {
     static_assert(is_tdfunc_model_v<M>);
+    if constexpr (!detail::has_explicit_mass_partials_v<M, VolumeDefaults<M,T>>)
+        throw std::logic_error("Custom HDG tdfunc requires mass Jacobians or tdfunc_state_independent=true");
+
     constexpr int nd=M::nd, ncu=M::ncu, ncw=M::ncw, nco=M::nco;
     constexpr int nc=ncu*(1+nd);
     Kokkos::parallel_for("exasim::hdg_tdfunc_kernel", ng, KOKKOS_LAMBDA(const size_t i) {

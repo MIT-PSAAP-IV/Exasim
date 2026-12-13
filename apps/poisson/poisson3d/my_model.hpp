@@ -36,6 +36,8 @@ struct PdeModel : ModelDefaults<PdeModel> {
         f[0] = 3*Kokkos::pow(Kokkos::acos(-1), 2)*Kokkos::sin(Kokkos::acos(-1)*x2)*Kokkos::sin(Kokkos::acos(-1)*x1)*Kokkos::sin(Kokkos::acos(-1)*x0);
     }
 
+    static constexpr bool tdfunc_state_independent = true;
+
     KOKKOS_INLINE_FUNCTION static
     void tdfunc(double f[], const double x[], const double uq[], const double v[], const double w[], const double mu[], const double uinf[], double t) {
 

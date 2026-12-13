@@ -41,6 +41,7 @@ inline bool samePhysics(const ExasimDriverABI& a, const ExasimDriverABI& b) {
            a.eos.KokkosEoSdw == b.eos.KokkosEoSdw &&
            a.hdgjac.HdgFlux == b.hdgjac.HdgFlux &&
            a.hdgjac.HdgSource == b.hdgjac.HdgSource &&
+           a.hdgjac.HdgTdfunc == b.hdgjac.HdgTdfunc &&
            a.hdgjac.HdgSourcew == b.hdgjac.HdgSourcew &&
            a.hdgjac.HdgSourcewonly == b.hdgjac.HdgSourcewonly &&
            a.hdgjac.HdgEoS == b.hdgjac.HdgEoS &&

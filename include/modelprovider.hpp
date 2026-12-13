@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include "driver_abi.hpp"
 #include "modeldefaults.hpp"
+#include "exasim/model.hpp"
+#include <stdexcept>
 #include "exasim/enzyme_jvp.hpp"
 
 namespace kokkos_kernel_source {
