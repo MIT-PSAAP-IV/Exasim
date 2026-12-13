@@ -2,22 +2,28 @@
 //
 // Batched inverse from an existing pivoted LU (hipblasDgetrfBatched output): solves
 // L U X = P, one wave per 16 columns, with FP64 MFMA updates. It replaces
-// hipblasDgetriBatched for the fixed composite-HDG block sizes on GPUs with FP64 MFMA
-// (gfx90a, gfx94x, gfx950). The forward pass skips leading panels that are exactly zero in
+// hipblasDgetriBatched for composite-HDG blocks up to maxMfmaInverse rows on GPUs with FP64
+// MFMA (gfx90a, gfx94x, gfx950). The CNS5air block sizes have compile-time extents; other
+// sizes use the same kernel with a runtime extent and the tile count as template argument. The forward pass skips leading panels that are exactly zero in
 // the permuted identity, so the result matches a dense triangular solve up to rounding.
 #pragma once
 #include <atomic>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
-template<int N> __global__ __launch_bounds__(64,1)
-void compositeMfmaInverse(const double* lu,const int* pivots,double* out) {
+constexpr int maxMfmaInverse=288;   // 18 tiles of 16 rows
+// NC > 0: compile-time extent NC (TILES = ceil(NC/16)); NC == 0: runtime extent n <= 16*TILES.
+template<int NC,int TILES> __global__ __launch_bounds__(64,1)
+void compositeMfmaInverse(const double* lu,const int* pivots,double* out,int n) {
 #if defined(__HIP_DEVICE_COMPILE__) && (defined(__gfx90a__) || defined(__gfx940__) || \
     defined(__gfx941__) || defined(__gfx942__) || defined(__gfx950__))
   using Fragment=double __attribute__((ext_vector_type(4)));
-  constexpr int Tiles=(N+15)/16;
+  static_assert(NC==0 || TILES==(NC+15)/16);
+  constexpr int Tiles=TILES;
+  const int N=NC>0?NC:n;
   __shared__ int firstNonzero;
-  __shared__ int permutation[N];
+  __shared__ int permutation[16*TILES];
   __shared__ double diagonalRhs[256];
   const int lane=threadIdx.x,e=blockIdx.y,row=lane%16,colbase=16*blockIdx.x;
   for(int r=lane;r<N;r+=64)permutation[r]=r;
@@ -112,13 +118,21 @@ inline bool compositeMfmaDevice() {
 }
 
 template<int N> inline void compositeMfmaInverseShape(const double* lu,const int* pivots,double* out,int count,hipStream_t stream) {
-  compositeMfmaInverse<N><<<dim3((N+15)/16,count),64,0,stream>>>(lu,pivots,out);
+  compositeMfmaInverse<N,(N+15)/16><<<dim3((N+15)/16,count),64,0,stream>>>(lu,pivots,out,N);
+}
+template<int TILES> inline void compositeMfmaInverseTiles(const double* lu,const int* pivots,double* out,int n,int count,hipStream_t stream) {
+  compositeMfmaInverse<0,TILES><<<dim3(TILES,count),64,0,stream>>>(lu,pivots,out,n);
+}
+template<int... T> inline void compositeMfmaInverseRuntime(const double* lu,const int* pivots,double* out,int n,int count,hipStream_t stream,
+                                                           std::integer_sequence<int,T...>) {
+  const int tiles=(n+15)/16;
+  ((tiles==T+1 ? (compositeMfmaInverseTiles<T+1>(lu,pivots,out,n,count,stream),0) : 0),...);
 }
 // Inverts count contiguous n x n LU factors (column-major, stride n*n) into out.
 // Returns false, without launching, for sizes or devices this kernel does not cover.
 inline bool compositeMfmaInverse(const double* lu,const int* pivots,double* out,int n,int count,hipStream_t stream) {
   if(count<1 || !compositeMfmaDevice())return false;
-  switch(n) {   // composite-HDG block sizes: 3D Q, AS, AF, BF; 2D Q, AF=AS, BF
+  switch(n) {   // CNS5air block sizes: 3D Q, AS, AF, BF; 2D Q, AF=AS, BF
     case 54: compositeMfmaInverseShape<54>(lu,pivots,out,count,stream);break;
     case 108:compositeMfmaInverseShape<108>(lu,pivots,out,count,stream);break;
     case 135:compositeMfmaInverseShape<135>(lu,pivots,out,count,stream);break;
@@ -126,7 +140,9 @@ inline bool compositeMfmaInverse(const double* lu,const int* pivots,double* out,
     case 12: compositeMfmaInverseShape<12>(lu,pivots,out,count,stream);break;
     case 36: compositeMfmaInverseShape<36>(lu,pivots,out,count,stream);break;
     case 48: compositeMfmaInverseShape<48>(lu,pivots,out,count,stream);break;
-    default: return false;
+    default:
+      if(n<1 || n>maxMfmaInverse)return false;
+      compositeMfmaInverseRuntime(lu,pivots,out,n,count,stream,std::make_integer_sequence<int,maxMfmaInverse/16>{});
   }
   if(hipGetLastError()!=hipSuccess)throw std::runtime_error("composite MFMA inverse launch failed");
   return true;

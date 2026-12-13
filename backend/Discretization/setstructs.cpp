@@ -619,7 +619,7 @@ void settempstruct(tempstructT<T,I> &tmp, appstructT<T,I> &app, masterstructT<T,
     Int spatialScheme = app.problem[0];   /* 0: LDG; 1: HDG */
     const auto compositeConfig=exasim::composite::decode(app);
     exasim::composite::validateShape<T>(compositeConfig,app,master);
-    if(compositeConfig.enabled)exasim::composite::checkTemporaryCounts(neb,ne,nfb,ndofucg,nge,ngf);
+    if(compositeConfig.enabled)exasim::composite::checkTemporaryCounts(exasim::composite::dimensions(compositeConfig,app,master),neb,ne,nfb,ndofucg,nge,ngf);
 
 
     Int n0 = max(npe*max(nc+ncw,ncx)*neb, npf*(ncu+2*nc+2*ncw)*nfb);                        
@@ -740,7 +740,7 @@ void settempstruct(tempstructT<T,I> &tmp, appstructT<T,I> &app, masterstructT<T,
     else if (spatialScheme == 1) {
       int m = ncu*npf*nfe; 
       int n = max(nc,nco)*npe; // fix bug here
-      const Int stride=compositeConfig.enabled ? max(exasim::composite::dimensions(nd).HS+m,npe*max(max(nc,nco),app.problem[11])) : max(m*m+m,n);
+      const Int stride=compositeConfig.enabled ? max(exasim::composite::dimensions(compositeConfig,app,master).HS+m,npe*max(max(nc,nco),app.problem[11])) : max(m*m+m,n);
       exasim::composite::count(uint64_t(stride)*mesh.nsize[5],"HDG halo send");
       exasim::composite::count(uint64_t(stride)*mesh.nsize[6],"HDG halo receive");
       TemplateMalloc(&tmp.buffsend,stride*mesh.nsize[5],backend);

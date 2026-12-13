@@ -82,9 +82,10 @@ static std::vector<double> mfmaInverse(int n,int count,const std::vector<double>
  Kokkos::deep_copy(h,c);return {h.data(),h.data()+h.extent(0)};
 }
 int main(int argc,char** argv){Kokkos::initialize(argc,argv);int code=0;try{
- // MFMA inverse against hipBLAS getri at every composite block size (3D and 2D).
+ // MFMA inverse against hipBLAS getri at every CNS5air block size (compile-time extents) and at
+ // runtime extents: odd sizes, tile boundaries, other species counts/orders/element types, the maximum.
  printf("COMPOSITE_MFMA_INVERSE device_supported=%d\n",int(fieldsplit::compositeMfmaDevice()));
- for(int n:{12,36,48,54,108,135,270}) {
+ for(int n:{12,36,48,54,108,135,270, 1,7,16,17,24,40,63,90,120,200,256,288}) {
   const int count=n>=108?1024:4096;const auto input=randomBlocks(n,count);
   float tg=0.f,tm=0.f;const auto ref=getriReference(n,count,input,tg);const auto inv=mfmaInverse(n,count,input,tm);
   if(inv.empty()){check(!fieldsplit::compositeMfmaDevice(),"MFMA inverse declined a supported size");printf("COMPOSITE_MFMA_INVERSE n=%d skipped (no FP64 MFMA)\n",n);continue;}
@@ -100,6 +101,8 @@ int main(int argc,char** argv){Kokkos::initialize(argc,argv);int code=0;try{
   printf("COMPOSITE_MFMA_INVERSE n=%d matrices=%d max_rel_diff_vs_getri=%.3e max|AX-I|=%.3e getri_ms=%.3f mfma_ms=%.3f\n",n,count,diff,worst,tg,tm);
   check(diff<1.e-10,"MFMA inverse differs from getri");check(worst<1.e-8,"MFMA inverse residual");
  }
+ {const int n=fieldsplit::maxMfmaInverse+1;const auto input=randomBlocks(n,2);float tm=0.f;
+  check(mfmaInverse(n,2,input,tm).empty(),"MFMA inverse accepted a size above its maximum");}
  for(int n:{27,54,270}) {
   const int count=37;const auto input=randomBlocks(n,count);
   const auto whole=run(n,count,count,input);

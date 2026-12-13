@@ -27,18 +27,33 @@ GMRES iteration limit reached, or the target tolerance missed). A solve stopped 
 NewtonGMRESfirst/NewtonGMRESgrowth schedule is not counted as poor. The inverse is
 an approximation of the current Jacobian while it is reused, so GMRES iteration
 counts can rise; the nonlinear and linear tolerances are unchanged. The kept inverse
-needs 4*HS bytes per owned element (338 KB in 3D) beyond the standard workspace.
+needs 4*HS bytes per owned element (338 KB for 3D CNS5air P2) beyond the standard
+workspace.
 
 On HIP GPUs with FP64 MFMA (gfx90a, gfx94x, gfx950) the batched block inverses
 are formed from the hipBLAS LU factors by an MFMA triangular-solve kernel instead
 of hipBLAS getri; other devices keep getri.
 
-Support is double-state CNS5air with elemental additive Schwarz: two-dimensional
-P2 quadrilaterals (8 conserved fields) or three-dimensional P2 hexahedra
-(9 conserved fields). The 2D extension has serial CPU and two-rank MPI validation
-with the actual CNS5air model on nine P2 quadrilaterals, three DIRK steps and
-batch caps 1/2. Its GPU execution and large-case performance have not been tested.
-The earlier 3D CPU/HIP results do not establish 2D GPU performance.
+Support is double-state HDG on triangles, tetrahedra, quadrilaterals or hexahedra of
+any polynomial order, with gradients (nc = ncu*(nd+1)) and elemental additive
+Schwarz, for a model that declares its split (see "Model capability"): reacting flow
+with any number of species, or a split defined by the model. The original CNS5air P2
+quadrilateral/hexahedral shapes (2D: 8 conserved fields, 3D: 9) run on compiled
+kernels; every other shape, including CNS5air on simplices, runs on kernels with
+runtime extents and gives the same results for the same shape (checked bit for bit
+on the CNS5air shapes). The 2D CNS5air extension has serial CPU and two-rank MPI
+validation with the actual CNS5air model on nine P2 quadrilaterals, three DIRK steps
+and batch caps 1/2; the 3D CNS5air case has CPU/HIP production use. Other shapes are
+validated at the operator level (tests/composite-hdg/general_split.cpp, including
+P1-P3 triangles and tetrahedra) and on full CPU solves: a manufactured four-component
+nonlinear reaction-diffusion problem on P1-P3 triangles, quadrilaterals, hexahedra
+and tetrahedra, and the reacting ISOQ 2D application (apps/navierstokes/reactingisoq2d)
+with either dependent species. A single coupled group reproduces the feature-off
+solution to rounding; splits with trace-diagonal groups approximate the Jacobian, so
+Newton takes more iterations but converges to the same solution. Check convergence
+and cost with the intended case. The MFMA inverse covers blocks of up to 288 rows
+(CNS5air sizes with compile-time extents, others with runtime extents); larger
+blocks use hipBLAS getri.
 CUDA, float-state, coupled/nonmatching
 interfaces, Helmholtz AV smoothing (AVsmoothingMethod=1), mesh adaptation and the
 in-memory concrete-model constructor are not supported in composite mode.
@@ -60,7 +75,7 @@ of the full physical Schur complement. The unchanged full nonlinear
 residual determines acceptance. Reduced basis, time integration and convergence
 settings remain under their existing controls.
 
-For each P2 hex there are 27 volume nodes and 54 element-local trace nodes.
+For CNS5air (the example below), each P2 hex has 27 volume nodes and 54 element-local trace nodes.
 Persistent matrix entry counts are:
 
                          Standard HDG             Composite HDG
@@ -139,50 +154,87 @@ Model capability
 ----------------
 
 The runtime controls compositehdg=1 and compositebatchsize=1024 enable the
-solver feature only for a model that explicitly declares the supported
-dimension-matched CNS5air contract. The backend never infers species semantics from a number
-of equations, a model ID, or an enabled solver flag. Built-in CNS5air model 4 is not automatically registered; its semantics and
-other-data layout still require an explicit capability declaration.
+solver feature only for a model that explicitly declares a composite split. The
+backend never infers species semantics from a number of equations, a model ID, or
+an enabled solver flag. Built-in CNS5air model 4 is not automatically registered.
 
-A model author must establish all of the following:
-* Conserved ordering N,O,NO,N2,O2,mx,my,E in 2D, or
-  N,O,NO,N2,O2,mx,my,mz,E in 3D.
+Splits. The transformed components at each point are new = L * old, grouped into
+consecutive groups. Each group is eliminated from the element interior as one
+block; couplings between groups are dropped. A coupled group keeps its full trace
+block in H, F and the Schwarz inverse; a trace-diagonal group keeps only the
+coupling of each component with itself there. For element trace nodes Q and a
+group of size c, H stores (Q c)^2 entries for a coupled group and c Q^2 for a
+trace-diagonal one; F stores (P c)(Q c) or c P Q.
+
+Reacting flow (contract version 2, basis reactingFlow, or ModelV1 for CNS5air):
+* Conserved ordering rho_1..rho_ns, m_1..m_nd, E (ncu = ns + nd + 1).
 * w[0] is temperature; HdgSourcew is its local thermodynamic residual and
-  provides derivatives with respect to all eight/nine conserved components.
+  provides derivatives with respect to all conserved components.
 * These derivatives remain valid at zero coordinates, gradients and other-data
-  inputs, as required by the established composite thermal-basis calculation.
-* N2 is the dependent species in the transformed basis.
+  inputs, as required by the composite thermal-basis calculation.
+* One species is declared dependent in the composition basis.
+The groups are fixed: flow/thermal (nd+2 components, coupled) and ns-1
+composition directions (trace-diagonal). CNS5air is ns=5 with N2 (index 3)
+dependent.
 
-This capability does not replace the independent runtime checks on P2 quads/hexes,
-component/other-data counts, backend, precision, solver and interface options.
-It changes no chemistry residual, EOS, Jacobian, boundary or time discretization.
+Model split (contract version 2, basis modelBasis): the model declares up to 8
+groups (size, trace-diagonal flag) covering ncu, and optionally a transform
+callback that fills L (row-major ncu x ncu per point) from the conserved state for
+n points; without one L is the identity, so groups are consecutive conserved
+components. The backend inverts L at every point; L must be well conditioned
+there. The callback runs on the backend's device arrays, like other ABI callbacks:
+
+    void transform(double* L, const double* u, const double* w,
+                   const double* uinf, const double* param, double time,
+                   int modelnumber, int n, int ncu, int ncw, int nd);
+
+u holds the states component-major (u[k + n*j]); w is the point w state for volume
+points and nullptr for trace points.
+
+This capability does not replace the runtime checks on element types,
+component counts, backend, precision, solver and interface options. It changes no
+residual, EOS, Jacobian, boundary or time discretization.
 
 Generated model workflow
 ------------------------
 Place a model-owned file named composite_hdg_contract.hpp beside the generated
-kernel files, containing (for an explicitly audited model whose inner selector
-is 100):
+kernel files. For contract version 2 (inner model selector 100):
+
+    #pragma once
+    #define EXASIM_COMPOSITE_MODEL exasim::composite::reactingFlowModel(100, 3, 7, 3)
+    // reactingFlowModel(selector, nd, species, dependent species index), or e.g.
+    // exasim::composite::splitModel(100, 3, 9, {{5, false}, {4, true}}, transform)
+
+The original CNS5air declarations remain supported:
 
     #pragma once
     #define EXASIM_COMPOSITE_CNS5AIR3D_MODEL_NUMBER 100
 
-For the audited 2D CNS5air model use EXASIM_COMPOSITE_CNS5AIR2D_MODEL_NUMBER
-instead. Declare exactly one dimension; a mismatched provider is rejected.
+(EXASIM_COMPOSITE_CNS5AIR2D_MODEL_NUMBER for 2D). Declare exactly one model.
 
 Use the actual inner model selector passed to the kernels, not automatically
-the external library/built-in provider ID. The frontend provider and external
+the external library/built-in provider ID. For a find_package(Exasim) consumer that
+registers a Text2Code model with exasim_add_external_builtin_model(TARGET t IDS id
+PDEMODEL pdeapp<id>.txt), the selector is the builtinmodelID of the run (id), and the
+contract may live in any directory added with target_include_directories(t PRIVATE dir).
+The shared-library model that text2code compiles for the installed exasimapp
+(libt2cmodel) carries no composite declaration, so composite mode needs one of the
+linked-in provider paths above. The frontend provider and external
 model provider templates include this file when present. Existing exportapp
 copies the entire kernel directory, including this contract. The declaration
 is compiled in the same translation unit as the strongly referenced ABI getter,
 so it works for static model libraries without whole-archive linker flags.
 Exactly one model selector is opted in by the generated template; other IDs are
-rejected. For a library with multiple opted-in models, implement one query export
-that dispatches to explicitly constructed Cns5air3dProvider or Cns5air2dProvider objects.
+rejected. A hand-written provider uses EXASIM_DEFINE_COMPOSITE_PROVIDER(model, abi)
+(include/composite_hdg_model.hpp); for a library with multiple opted-in models,
+implement one GetExasimCompositeHdgModelV2 export that dispatches to
+explicitly constructed ModelProvider objects.
 
-On macOS the optional query uses weak_import together with the symbol-specific
-linker option -Wl,-U,_GetExasimCompositeHdgModelV1. Installed Exasim CMake targets
-propagate this option automatically, including for ordinary applications without
-a composite declaration. A manual link must supply it. Other undefined symbols
+On macOS the optional queries use weak_import together with the symbol-specific
+linker options -Wl,-U,_GetExasimCompositeHdgModelV1 and
+-Wl,-U,_GetExasimCompositeHdgModelV2. Installed Exasim CMake targets
+propagate these options automatically, including for ordinary applications without
+a composite declaration. A manual link must supply them. Other undefined symbols
 remain link errors; there is no general undefined-symbol suppression.
 
 MATLAB export and target-machine rebuild
