@@ -9,7 +9,7 @@
 #
 # Env (all optional):
 #   EXASIM_BUILD     Exasim build dir to install from   (default: $REPO/build_conda)
-#   INSTALL_PREFIX   where to install Exasim            (default: /tmp/exasim_install)
+#   INSTALL_PREFIX   base directory for the temporary Exasim install (default: test directory)
 #   KOKKOS_DIR       Kokkos install/build dir           (default: $REPO/deps/kokkos/buildserial)
 #   EXASIM_ROOT      tree holding runtime master data   (default: $REPO) -> fills @EXASIM_ROOT@
 #   NP                   MPI ranks for run tests            (default: 2)
@@ -20,7 +20,13 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXASIM_BUILD="${EXASIM_BUILD:-$REPO-build}"
-INSTALL_PREFIX="${INSTALL_PREFIX:-/tmp/exasim_install}"
+TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/exasim-consumers.XXXXXX")" || exit 1
+if [ -n "${INSTALL_PREFIX:-}" ]; then
+  mkdir -p "$INSTALL_PREFIX" || exit 1
+  INSTALL_PREFIX="$(mktemp -d "$INSTALL_PREFIX/exasim-consumers.XXXXXX")" || exit 1
+else
+  INSTALL_PREFIX="$TEST_DIR/install"
+fi
 KOKKOS_DIR="${KOKKOS_DIR:-$REPO/deps/kokkos/buildserial}"
 EXASIM_ROOT="${EXASIM_ROOT:-$REPO}"
 NP="${NP:-2}"
@@ -31,9 +37,8 @@ echo "[consumer-tests] repo           $REPO"
 echo "[consumer-tests] install prefix $INSTALL_PREFIX"
 
 # Install Exasim from the build dir
-rm -rf "$INSTALL_PREFIX"
-cmake --install "$EXASIM_BUILD" --prefix "$INSTALL_PREFIX" > /tmp/_consumer_install.log 2>&1 \
-  || { echo "FAIL: cmake --install failed (see /tmp/_consumer_install.log)"; exit 1; }
+cmake --install "$EXASIM_BUILD" --prefix "$INSTALL_PREFIX" > "$TEST_DIR/install.log" 2>&1 \
+  || { echo "FAIL: cmake --install failed (see $TEST_DIR/install.log)"; exit 1; }
 
 fail=0
 for dir in "$REPO"/tests/consumers/*/; do
@@ -49,8 +54,7 @@ for dir in "$REPO"/tests/consumers/*/; do
   echo "  [B3] no source-tree references ok"
 
   # B2: configure out-of-tree via find_package against the install prefix, then build.
-  bdir="/tmp/consumer_${name}_build"
-  rm -rf "$bdir"
+  bdir="$TEST_DIR/${name}_build"
   cmake -S "$dir" -B "$bdir" \
         -D "CMAKE_PREFIX_PATH=$INSTALL_PREFIX;$KOKKOS_DIR" \
         ${CC:+-DCMAKE_C_COMPILER="$CC"} ${CXX:+-DCMAKE_CXX_COMPILER="$CXX"} \
@@ -62,7 +66,7 @@ for dir in "$REPO"/tests/consumers/*/; do
 
   # B4: run + numerical gate, if the consumer ships a pdeapp.txt.
   if [ -f "$dir/pdeapp.txt" ]; then
-    rdir="/tmp/consumer_${name}_run"; rm -rf "$rdir"; mkdir -p "$rdir"
+    rdir="$TEST_DIR/${name}_run"; mkdir -p "$rdir"
     cp "$dir"/*.txt "$dir"/*.bin "$dir"/*.hpp "$rdir"/ 2>/dev/null
     sed -i.bak "s#@EXASIM_ROOT@#$EXASIM_ROOT#" "$rdir/pdeapp.txt"
     exe="$(find "$bdir" -maxdepth 1 -type f -perm -u+x ! -name '*.cmake' | head -1)"
@@ -153,7 +157,7 @@ for dir in "$REPO"/tests/consumers/*/; do
     # main() trivially returns 0 (e.g. an install-layout check) passes harmlessly.
     exe="$(find "$bdir" -maxdepth 1 -type f -perm -u+x ! -name '*.cmake' | head -1)"
     if [ -n "$exe" ]; then
-      rdir="/tmp/consumer_${name}_run"; rm -rf "$rdir"; mkdir -p "$rdir"
+      rdir="$TEST_DIR/${name}_run"; mkdir -p "$rdir"
       if ( cd "$rdir" && EXASIM_DATA_DIR="$INSTALL_PREFIX/share/exasim" "$exe" > run.log 2>&1 ); then
         echo "  [B4-self] self-check run ok"
       else

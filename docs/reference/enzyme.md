@@ -25,8 +25,8 @@ cmake --install ../Exasim-build
 ```
 
 Set `EXASIM_ENZYME=OFF` to use finite differences for LDG matrix-vector products.
-Rebuild the solver and model libraries together. The new JVP callbacks require
-driver ABI version 6.
+Rebuild the solver and model libraries together against the current driver ABI.
+The JVP callbacks were introduced in version 6.
 
 For CUDA, use a separate build directory and installation prefix. Add
 `-DEXASIM_CUDA=ON`, `-DEXASIM_GPU_ARCH=BLACKWELL120`, and

@@ -130,7 +130,7 @@
 // only if they forget):
 //
 //   flux_jac_uq, flux_jac_w,
-//   source_jac_uq, source_jac_w,
+//   source_jac_uq, source_jac_w, tdfunc_jac_uq, tdfunc_jac_w,
 //   fbou_jac_uq, fbou_jac_uh, fbou_jac_w,
 //   fhat_jac_uq, fhat_jac_uh, fhat_jac_w,
 //   stab_jac_uq, stab_jac_uh,
@@ -277,6 +277,18 @@ struct VolumeDefaults : ModelConstants<Self, T> {
                 const T /*uinf*/[], T /*t*/) {
         // Identity mass weighting by default.
         for (int k = 0; k < Self::ncu; ++k) m[k] = 1.0;
+    }
+
+    KOKKOS_INLINE_FUNCTION static
+    void tdfunc_jac_uq(T m_uq[], const T[], const T[], const T[],
+                       const T[], const T[], const T[], T) {
+        detail::zero_fill<Self::ncu * Self::ncu * (1 + Self::nd)>(m_uq);
+    }
+
+    KOKKOS_INLINE_FUNCTION static
+    void tdfunc_jac_w(T m_w[], const T[], const T[], const T[],
+                      const T[], const T[], const T[], T) {
+        if constexpr (Self::ncw > 0) detail::zero_fill<Self::ncu * Self::ncw>(m_w);
     }
 
     KOKKOS_INLINE_FUNCTION static
@@ -892,6 +904,18 @@ inline constexpr bool is_model_v = detail::has_required_constants<M>::value;
 // zero-fill defaults for every optional method, a model deriving ModelDefaults satisfies all of
 // these — their value is precise diagnostics + self-documenting each kernel's required surface.
 namespace detail {
+template<class M, class = void>
+inline constexpr bool mass_state_independent_v = false;
+template<class M>
+inline constexpr bool mass_state_independent_v<M, std::void_t<decltype(M::tdfunc_state_independent)>> =
+    M::tdfunc_state_independent;
+
+template<class M, class Defaults>
+inline constexpr bool has_explicit_mass_partials_v =
+    mass_state_independent_v<M> || &M::tdfunc == &Defaults::tdfunc ||
+    (&M::tdfunc_jac_uq != &Defaults::tdfunc_jac_uq &&
+     (M::ncw == 0 || &M::tdfunc_jac_w != &Defaults::tdfunc_jac_w));
+
 #define EXASIM_HAS_METHOD(name) \
     template <class, class = void> struct has_##name : std::false_type {}; \
     template <class M> struct has_##name<M, std::void_t<decltype(&M::name)>> : std::true_type {}

@@ -1,4 +1,5 @@
 #include <cmath>
+#include <stdexcept>
 #include <Kokkos_Core.hpp>
 
 #include "../dstype.hpp"  // your central dstype definition
@@ -41,6 +42,17 @@ namespace exasim_model_1 {
 #include "HdgFext.cpp"
 #include "HdgFextonly.cpp"
 #include "HdgSource.cpp"
+#if __has_include("HdgTdfunc.cpp")
+#include "HdgTdfunc.cpp"
+#else
+// Steady and identity-mass solves never call this overload.
+void KokkosTdfunc(dstype*, dstype*, dstype*, const dstype*, const dstype*,
+             const dstype*, const dstype*, const dstype*, const dstype*, dstype,
+             int, int, int, int, int, int, int, int)
+{
+    throw std::runtime_error("Missing mass Jacobian kernel: regenerate the model and rebuild its provider");
+}
+#endif
 #include "HdgMaterialstate.cpp"
 #include "HdgSourcew.cpp"
 #include "HdgSourcewonly.cpp"

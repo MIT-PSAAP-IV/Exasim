@@ -9,7 +9,13 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXASIM_BUILD="${EXASIM_BUILD:-$REPO-build}"
-INSTALL_PREFIX="${INSTALL_PREFIX:-/tmp/exasim_shared_install}"
+TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/exasim-sharedlibrary.XXXXXX")"
+if [ -n "${INSTALL_PREFIX:-}" ]; then
+  mkdir -p "$INSTALL_PREFIX"
+  INSTALL_PREFIX="$(mktemp -d "$INSTALL_PREFIX/exasim-sharedlibrary.XXXXXX")"
+else
+  INSTALL_PREFIX="$TEST_DIR/install"
+fi
 KOKKOS_DIR="${KOKKOS_DIR:-$REPO/deps/kokkos/buildserial}"
 EXASIM_ROOT="${EXASIM_ROOT:-$REPO}"
 QOI_TOL="${QOI_TOL:-1e-8}"
@@ -17,18 +23,16 @@ QOI_TOL="${QOI_TOL:-1e-8}"
 echo "[sharedlibrary-test] repo           $REPO"
 echo "[sharedlibrary-test] install prefix $INSTALL_PREFIX"
 
-rm -rf "$INSTALL_PREFIX"
-cmake --install "$EXASIM_BUILD" --prefix "$INSTALL_PREFIX" > /tmp/_sharedlibrary_install.log 2>&1 \
-  || { echo "FAIL: cmake --install failed (see /tmp/_sharedlibrary_install.log)"; exit 1; }
+cmake --install "$EXASIM_BUILD" --prefix "$INSTALL_PREFIX" > "$TEST_DIR/install.log" 2>&1 \
+  || { echo "FAIL: cmake --install failed (see $TEST_DIR/install.log)"; exit 1; }
 
 if [ ! -x "$INSTALL_PREFIX/bin/text2code" ]; then
   echo "SKIP: installed text2code not found at $INSTALL_PREFIX/bin/text2code"
   exit 77
 fi
 
-BDIR="/tmp/exasim_sharedlibrary_build"
-RDIR="/tmp/exasim_sharedlibrary_run"
-rm -rf "$BDIR" "$RDIR"
+BDIR="$TEST_DIR/build"
+RDIR="$TEST_DIR/run"
 mkdir -p "$RDIR"
 
 cp "$REPO/tests/consumers/external-model"/pdeapp100.txt \
