@@ -65,6 +65,9 @@
 #include "wallmodelbuild.h"     // CWallModel decl, used by the constructor
 #include "ioutilities.cpp"
 #include "CompositeHDG/field_split.hpp"
+#ifdef HAVE_MPI
+#include "CompositeHDG/rank_agreement.hpp"
+#endif
 #include "../PointLocator/pointlocator.h"
 
 // #ifdef HAVE_TEXT2CODE
@@ -795,9 +798,9 @@ void CDiscretizationT<T, I>::finalizeConstruction(Int backend, ExasimExecutionMo
       if (!postprocessOnly) {
         const uint64_t nv=uint64_t(npe)*ncu, nt=uint64_t(npf)*nfe*ncu;
         const uint64_t nq=uint64_t(npe)*ncq, elements=common.meshsizes.ne;
-        const uint64_t hs=common.compositeConfig.enabled?uint64_t(exasim::composite::dimensions(common.grid.nd).HS):nt*nt;
-        const uint64_t fs=common.compositeConfig.enabled?uint64_t(exasim::composite::dimensions(common.grid.nd).FS):nv*nt;
-        const uint64_t ps=common.compositeConfig.enabled?uint64_t(exasim::composite::dimensions(common.grid.nd).HS/2):nt*nt;
+        const uint64_t hs=common.compositeConfig.enabled?uint64_t(fieldsplit::dimensions(common).HS):nt*nt;
+        const uint64_t fs=common.compositeConfig.enabled?uint64_t(fieldsplit::dimensions(common).FS):nv*nt;
+        const uint64_t ps=common.compositeConfig.enabled?(uint64_t(fieldsplit::dimensions(common).HS)+1)/2:nt*nt; // FP32 ASM, even float stride
         res.szH=fieldsplit::checkedStorage(hs*elements,"H");
         res.szF=fieldsplit::checkedStorage(fs*elements,"F");
         uint64_t pcount=ps*elements;
@@ -808,6 +811,11 @@ void CDiscretizationT<T, I>::finalizeConstruction(Int backend, ExasimExecutionMo
         res.szK=fieldsplit::checkedStorage(std::max<uint64_t>((nv*nv+nv*nq+nt*nq+nt*nv)*neb,uint64_t(res.szP)+res.szV),"K arena");
         res.szipiv = max(max(npf*nfe,npe)*ncu*neb, ncu*npf*common.meshsizes.nfb);
 
+#ifdef HAVE_MPI
+        // Every rank, before any composite collective: compositehdg and compositeasmreuse
+        // must agree, or a rank could skip a collective its peers enter.
+        fieldsplit::checkRankAgreement(int(common.compositeConfig.enabled),common.compositeConfig.asmReuse,EXASIM_COMM_LOCAL);
+#endif
         if(common.compositeConfig.enabled) {
           const size_t contextBytes=fieldsplit::Context::plannedBytes(common);
           const size_t requiredBytes=8*(res.szH+res.szF+res.szK)+sizeof(Int)*size_t(res.szipiv)+contextBytes;
@@ -828,8 +836,8 @@ void CDiscretizationT<T, I>::finalizeConstruction(Int backend, ExasimExecutionMo
         if (common.compositeConfig.enabled)
           printf("COMPOSITE_HDG rank=%d enabled=%d requested_cap=%d effective_cap=%d H_stride=%zu F_stride=%zu ASM_storage=%s RBdim=%d\n",
                common.mpiRank,int(common.compositeConfig.enabled),common.compositeConfig.batch,neb,
-               common.composite?size_t(exasim::composite::dimensions(common.grid.nd).HS):size_t(npf)*nfe*ncu*npf*nfe*ncu,
-               common.composite?size_t(exasim::composite::dimensions(common.grid.nd).FS):size_t(npe)*ncu*npf*nfe*ncu,
+               common.composite?size_t(fieldsplit::dimensions(common).HS):size_t(npf)*nfe*ncu*npf*nfe*ncu,
+               common.composite?size_t(fieldsplit::dimensions(common).FS):size_t(npe)*ncu*npf*nfe*ncu,
                common.composite?"FP32":"native",common.solverparams.RBdim);
 
         if(common.composite && common.composite->bytes()!=fieldsplit::Context::plannedBytes(common))
