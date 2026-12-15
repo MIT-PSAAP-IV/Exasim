@@ -8,6 +8,8 @@ if isfield(app, 'builtinmodelID') == 0, app.builtinmodelID = 0; end
 if isfield(app, 'frontendgenerated') == 0, app.frontendgenerated = 1; end
 if isfield(app, 'uniformrefinementlevel') == 0, app.uniformrefinementlevel = 0; end
 if isfield(app, 'stgchem') == 0, app.stgchem = 0; end
+if isfield(app, 'NewtonGMRESfirst') == 0, app.NewtonGMRESfirst = 0; end
+if isfield(app, 'NewtonGMRESgrowth') == 0, app.NewtonGMRESgrowth = 0; end
 % [nonmatching] Fixed zero-based problem slot 34 (the 35th value): 0 conformal, 1 non-matching.
 if isfield(app, 'interfacetype') == 0 || isempty(app.interfacetype), app.interfacetype = 0; end
 if ~isnumeric(app.interfacetype) || ~isscalar(app.interfacetype) || ~isreal(app.interfacetype) || ...
@@ -40,7 +42,13 @@ app.problem  = [app.hybrid appname app.temporalscheme app.torder app.nstage app.
                app.coupledinterface app.coupledcondition app.coupledboundarycondition app.AVdistfunction ...
                app.stgchem app.uniformrefinementlevel app.interfacetype app.problem];
 app.factor = [app.time app.dae_alpha app.dae_beta app.dae_gamma app.dae_epsilon app.factor];           
-app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam app.solversparam];        
+% Optional Newton GMRES schedule: a marked trailer [first, growth, -9876543] after any
+% user extras, written only when configured (backend/Solution/newton_gmres_cap.hpp).
+ngtrailer = [];
+if app.NewtonGMRESfirst ~= 0 || app.NewtonGMRESgrowth ~= 0
+    ngtrailer = [app.NewtonGMRESfirst app.NewtonGMRESgrowth -9876543];
+end
+app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam app.solversparam(:)' ngtrailer];
 
 ndims = zeros(40,1);
 ndims(1) = app.mpiprocs;  % number of processors
@@ -70,6 +78,9 @@ assert((isnumeric(app.compositehdg) || islogical(app.compositehdg)) && isreal(ap
 assert(isnumeric(app.compositebatchsize) && isreal(app.compositebatchsize) && isscalar(app.compositebatchsize) && isfinite(app.compositebatchsize) && app.compositebatchsize >= 1 && app.compositebatchsize <= 2147483647 && fix(app.compositebatchsize) == app.compositebatchsize, 'pde.compositebatchsize must be a positive integer within int32 range');
 ndims(24) = app.compositehdg;
 ndims(25) = app.compositebatchsize;
+if ~isfield(app,'compositeasmreuse'), app.compositeasmreuse = 0; end
+assert(isnumeric(app.compositeasmreuse) && isreal(app.compositeasmreuse) && isscalar(app.compositeasmreuse) && isfinite(app.compositeasmreuse) && app.compositeasmreuse >= 0 && app.compositeasmreuse <= 1000 && fix(app.compositeasmreuse) == app.compositeasmreuse, 'pde.compositeasmreuse must be an integer in [0,1000]');
+ndims(27) = app.compositeasmreuse;
 if ~isfield(app,'compositebc'), app.compositebc = []; end
 bc = app.compositebc;
 assert(isnumeric(bc) && isreal(bc) && (isempty(bc) || isvector(bc)) && all(isfinite(bc(:))) && all(bc(:) >= 1 & bc(:) <= 2147483647 & fix(bc(:)) == bc(:)), 'pde.compositebc must be a positive int32 code or vector; use [] for none');

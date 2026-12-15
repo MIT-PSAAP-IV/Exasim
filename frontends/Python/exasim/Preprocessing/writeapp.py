@@ -49,7 +49,11 @@ def writeapp(app,filename):
     tmp = array([app['time'], app['dae_alpha'], app['dae_beta'], app['dae_gamma'], app['dae_epsilon']])    
     app['factor'] = concatenate([tmp, app['factor']]);
     tmp = array([app['NLtol'], app['linearsolvertol'], app['matvectol'], app['NLparam']]);
-    app['solversparam'] = concatenate([tmp, app['solversparam']]);
+    # Optional Newton GMRES schedule: a marked trailer [first, growth, -9876543] after any
+    # user extras, written only when configured (backend/Solution/newton_gmres_cap.hpp).
+    ngfirst = app.get('NewtonGMRESfirst', 0); nggrowth = app.get('NewtonGMRESgrowth', 0.0);
+    trailer = array([ngfirst, nggrowth, -9876543.0]) if (ngfirst != 0 or nggrowth != 0) else array([]);
+    app['solversparam'] = concatenate([tmp, app['solversparam'], trailer]);
 
     app['flag'] = array(app['flag']).flatten('F');
     app['problem'] = array(app['problem']);
@@ -90,6 +94,14 @@ def writeapp(app,filename):
         raise ValueError('pde.compositebatchsize must be a positive integer within int32 range')
     ndims[23] = mode
     ndims[24] = cap
+    reuse = app.get('compositeasmreuse', 0)
+    try:
+        valid_reuse = isscalar(reuse) and isreal(reuse) and isfinite(reuse) and 0 <= reuse <= 1000 and floor(reuse) == reuse
+    except TypeError:
+        valid_reuse = False
+    if not valid_reuse:
+        raise ValueError('pde.compositeasmreuse must be an integer in [0,1000]')
+    ndims[26] = reuse
     bc = numpy.asarray(app.get('compositebc', []))
     if (bc.ndim > 1 or not numpy.issubdtype(bc.dtype, numpy.number) or
             numpy.iscomplexobj(bc) or not numpy.all(numpy.isfinite(bc)) or

@@ -8,6 +8,7 @@
 #define __NONLINEARSOLVER
 
 #include "nonlinearsolver.h"
+#include "newton_gmres_cap.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -315,9 +316,20 @@ SolveStatus CNonlinearSolver<M>::NewtonSolver(ofstream &out, Int N, Int spatialS
         }
         ArraySetValue(rbStageSum, zero, N);
     }
+    // Optional GMRES schedule over the Newton iterations (NewtonGMRESfirst/NewtonGMRESgrowth);
+    // the configured limit is restored on every return.
+    const exasim::NewtonGmresCap gmresCap = exasim::NewtonGmresCap::make(
+        disc.common.solverparams.newtonGmresFirst, disc.common.solverparams.newtonGmresGrowth);
+    exasim::GmresLimitRestore gmresLimit(disc.common.solverparams.linearSolverMaxIter);
 
     // use PTC to solve the system: R(u) = 0
     for (it=0; it<maxit; it++) {
+
+        if (gmresCap.enabled()) {
+          disc.common.solverparams.linearSolverMaxIter = gmresCap.limit(gmresLimit.nominal, it);
+          if (disc.common.mpiRank==0 && disc.common.solverparams.linearSolverMaxIter < gmresLimit.nominal)
+            cout<<"Newton Iteration: "<<it+1<<",  GMRES iteration cap: "<<disc.common.solverparams.linearSolverMaxIter<<endl;
+        }
 
         // solve the linear system:  J(u) x = -R(u)
         solv.linearSolve(residual, assembler, disc, prec, out, N, spatialScheme, it, backend);
@@ -325,6 +337,16 @@ SolveStatus CNonlinearSolver<M>::NewtonSolver(ofstream &out, Int N, Int spatialS
         const bool linearConverged = is_finite_bitwise(solv.state.linearSolverRelError) &&
             solv.state.linearSolverRelError <= std::min(0.1,
                 disc.common.solverparams.linearSolverTol*solv.state.linearSolverTolFactor);
+        {
+          // A poor solve asks a reused composite Schwarz inverse (compositeasmreuse) to be
+          // rebuilt at the next setup. Only a solve that used up a schedule-reduced budget is
+          // exempt; a breakdown below the cap that misses the tolerance is poor.
+          const auto& sp = disc.common.solverparams;
+          const double tol = std::min(0.1, double(sp.linearSolverTol*solv.state.linearSolverTolFactor));
+          const double relerr = solv.state.linearSolverRelError;
+          disc.common.asmRefreshRequested = exasim::linearSolvePoor(is_finite_bitwise(relerr), relerr, tol,
+              solv.state.linearSolverIter, sp.linearSolverMaxIter, gmresLimit.nominal);
+        }
 
         // int npf = disc.common.grid.npf;
         // int nfe = disc.common.meshsizes.nfe;

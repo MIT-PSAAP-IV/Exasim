@@ -150,6 +150,7 @@ struct PDE {
     int hybrid = 0;
     int compositehdg = 0;
     int compositebatchsize = 1024;
+    int compositeasmreuse = 0;  // keep the composite Schwarz inverse for this many setups (0: rebuild each)
     std::vector<int> compositebc;
     int tdep = 0;
     int wave = 0;
@@ -179,6 +180,8 @@ struct PDE {
     int linearsolver = 0;
     int NewtonIter = 20;
     int GMRESiter = 200;
+    int NewtonGMRESfirst = 0;       // GMRES cap for Newton iteration 0 (0: off)
+    double NewtonGMRESgrowth = 0.0; // growth of that cap per Newton iteration (0: off)
     int GMRESrestart = 25;
     int GMRESortho = 0;
     int preconditioner = 0;

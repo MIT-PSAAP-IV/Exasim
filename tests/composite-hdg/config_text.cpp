@@ -78,6 +78,15 @@ int main(int argc, char** argv) {
     write("compositehdg = 1;\ncompositebatchsize = 127;\n");
     pde = convert(input, output); dims = dimensions(output);
     require(dims[23] == 1 && dims[24] == 127, "explicit composite cap lost in app.bin");
+    write("compositehdg = 1;\ncompositeasmreuse = 6;\n");
+    pde = convert(input, output); dims = dimensions(output);
+    require(pde.compositeasmreuse == 6 && dims.size() > 26 && dims[26] == 6, "compositeasmreuse lost in app.bin");
+    for (const string& value : {"-1", "0.5", "1001", "NaN", "1junk"}) {
+        write("compositeasmreuse = " + value + ";\n");
+        bool rejected = false;
+        try { convert(input, output); } catch (const exception&) { rejected = true; }
+        require(rejected, "text reader accepted compositeasmreuse=" + value);
+    }
     for (const string& value : {"5", "[1001, 5, 5]", "[5 1001]", "[]"}) {
         write("compositehdg = 1;\ncompositebc = " + value + ";\n");
         pde = convert(input,output); dims = dimensions(output);
@@ -119,6 +128,7 @@ int main(int argc, char** argv) {
     pde = convert(input, output); dims = dimensions(output);
     require(pde.compositehdg == 0 && pde.compositebatchsize == 1024, "legacy text defaults changed");
     require(dims[23] == 0 && dims[24] == 1024, "default binary slots changed");
+    require(pde.compositeasmreuse == 0 && dims[26] == 0, "default compositeasmreuse changed");
     pde.compositebatchsize = 0;
     bool rejected = false;
     try { writepde(pde, output.string()); } catch (const exception&) { rejected = true; }

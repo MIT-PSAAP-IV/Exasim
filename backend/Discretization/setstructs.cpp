@@ -1,6 +1,7 @@
 #ifdef HAVE_HIP
 #include "../Common/exasim_stream.hpp"
 #endif
+#include "../Solution/newton_gmres_cap.hpp"
 /*
     setstructs.cpp
 
@@ -309,6 +310,15 @@ void setcommonstruct(commonstructT<T,I> &common, appstructT<T,I> &app, masterstr
     common.solverparams.linearSolverTol = app.solversparam[1];
     common.solverparams.matvecTol = app.solversparam[2];
     common.solverparams.PTCparam = app.solversparam[3];
+    // Optional Newton GMRES schedule (NewtonGMRESfirst/NewtonGMRESgrowth): a marked trailer after
+    // any user extras (newton_gmres_cap.hpp); app.bin files without the marker carry no schedule.
+    {
+        const exasim::NewtonGmresCap schedule = exasim::decodeNewtonGmres(app.solversparam, (long long)app.nsize[7]);
+        common.solverparams.newtonGmresFirst = schedule.first;
+        common.solverparams.newtonGmresGrowth = schedule.growth;
+        if (schedule.enabled() && common.spatialScheme != 1)
+            error("NewtonGMRESfirst/NewtonGMRESgrowth are supported only by the HDG Newton solver (not LDG)");
+    }
     if (common.timeparams.tdep==1)
         common.timestate.time = app.factor[0];
     common.physicsparams.rampFactor = 1.0;   // Ramp factor for artificial viscosity flux        
@@ -609,7 +619,7 @@ void settempstruct(tempstructT<T,I> &tmp, appstructT<T,I> &app, masterstructT<T,
     Int spatialScheme = app.problem[0];   /* 0: LDG; 1: HDG */
     const auto compositeConfig=exasim::composite::decode(app);
     exasim::composite::validateShape<T>(compositeConfig,app,master);
-    if(compositeConfig.enabled)exasim::composite::checkTemporaryCounts(neb,ne,nfb,ndofucg,nge,ngf);
+    if(compositeConfig.enabled)exasim::composite::checkTemporaryCounts(exasim::composite::dimensions(compositeConfig,app,master),neb,ne,nfb,ndofucg,nge,ngf);
 
 
     Int n0 = max(npe*max(nc+ncw,ncx)*neb, npf*(ncu+2*nc+2*ncw)*nfb);                        
@@ -666,6 +676,16 @@ void settempstruct(tempstructT<T,I> &tmp, appstructT<T,I> &app, masterstructT<T,
       n3 = max(n3, k2);
     }
 
+#ifdef HAVE_ENZYME
+    // Allocate space for primal values, JVP values, and local w sensitivities.
+    n0 = max(n0, npe*neb*(ncx + 2*nc + nco + 3*ncw + ncw*nc));
+    n0 = max(n0, 2*npf*nfb*(ncu + 2*nc + 2*ncw));
+    n3 = max(n3, 2*nge*neb*(ncu*(nd+1) + nc + ncw));
+    n3 = max(n3, 2*ngf*nfb*(ncu + 2*nc + 2*ncw + 2*ncu*nd));
+    n3 = max(n3, npf*nfb*(ncx + nd + 1 + 2*ncu + 2*nc + nco + 2*ncw));
+    n3 = max(n3, npe*neb*(ncw + ncw*ncw));
+#endif
+
     if (nmaterialdb_prop > 0) {
       Int ncwa = ncw - nmaterialdb_prop;
       if (ncwa < 0)
@@ -720,7 +740,7 @@ void settempstruct(tempstructT<T,I> &tmp, appstructT<T,I> &app, masterstructT<T,
     else if (spatialScheme == 1) {
       int m = ncu*npf*nfe; 
       int n = max(nc,nco)*npe; // fix bug here
-      const Int stride=compositeConfig.enabled ? max(exasim::composite::dimensions(nd).HS+m,npe*max(max(nc,nco),app.problem[11])) : max(m*m+m,n);
+      const Int stride=compositeConfig.enabled ? max(exasim::composite::dimensions(compositeConfig,app,master).HS+m,npe*max(max(nc,nco),app.problem[11])) : max(m*m+m,n);
       exasim::composite::count(uint64_t(stride)*mesh.nsize[5],"HDG halo send");
       exasim::composite::count(uint64_t(stride)*mesh.nsize[6],"HDG halo receive");
       TemplateMalloc(&tmp.buffsend,stride*mesh.nsize[5],backend);
@@ -927,9 +947,22 @@ void cpuInitSetup(solstructT<T,I> &sol, resstructT<T,I> &res, appstructT<T,I> &a
         sol.bouuhavg = (dstype*) malloc (sizeof (dstype)*(common.sizes.ndofbou*common.components.ncu+1));                
     }
 
+#ifdef HAVE_ENZYME
+    // File-backed and in-memory construction share this host setup path.
+    const Int adNodes = common.grid.npe*common.meshsizes.ne;
+    if (!sol.dudg) sol.dudg = (dstype*) malloc(sizeof(dstype)*adNodes*common.components.nc);
+    if (!sol.dodg && common.components.nco>0)
+        sol.dodg = (dstype*) malloc(sizeof(dstype)*adNodes*common.components.nco);
+    if (!sol.dwdg && common.components.ncw>0)
+        sol.dwdg = (dstype*) malloc(sizeof(dstype)*adNodes*common.components.ncw);
+    cpuArraySetValue(sol.dudg, zero, adNodes*common.components.nc);
+    cpuArraySetValue(sol.dodg, zero, adNodes*common.components.nco);
+    cpuArraySetValue(sol.dwdg, zero, adNodes*common.components.ncw);
+#endif
+
     // allocate memory for uh
     if (!app.read_uh) {
-    sol.uh = (dstype*) malloc (sizeof (dstype)*common.grid.npf*common.components.ncu*common.meshsizes.nf);
+    sol.uh = (dstype*) calloc (common.grid.npf*common.components.ncu*common.meshsizes.nf, sizeof(dstype));
     }
     sol.szuh = common.grid.npf*common.components.ncu*common.meshsizes.nf;
     
@@ -948,11 +981,11 @@ void cpuInitSetup(solstructT<T,I> &sol, resstructT<T,I> &res, appstructT<T,I> &a
         
         #ifdef HAVE_ENZYME
             sol.dodgg = (dstype*) malloc (sizeof (dstype)*common.grid.nge*common.components.nco*common.meshsizes.ne);
-            ArraySetValue(sol.dodgg, zero, common.grid.nge*common.components.nco*common.meshsizes.ne, 0);
+            cpuArraySetValue(sol.dodgg, zero, common.grid.nge*common.components.nco*common.meshsizes.ne);
             sol.dog1 = (dstype*) malloc (sizeof (dstype)*common.grid.ngf*common.components.nco*common.meshsizes.nf);
-            ArraySetValue(sol.dog1, zero, common.grid.ngf*common.components.nco*common.meshsizes.nf, 0);
+            cpuArraySetValue(sol.dog1, zero, common.grid.ngf*common.components.nco*common.meshsizes.nf);
             sol.dog2 = (dstype*) malloc (sizeof (dstype)*common.grid.ngf*common.components.nco*common.meshsizes.nf);
-            ArraySetValue(sol.dog2, zero, common.grid.ngf*common.components.nco*common.meshsizes.nf, 0);
+            cpuArraySetValue(sol.dog2, zero, common.grid.ngf*common.components.nco*common.meshsizes.nf);
         #endif
     }
             
@@ -1554,6 +1587,8 @@ void gpuInit(solstructT<T,I> &sol, resstructT<T,I> &res, appstructT<T,I> &app, E
     TemplateMalloc(&sol.uh, common.grid.npf*common.components.ncu*common.meshsizes.nf, common.backend);    
     if (common.read_uh) {
         TemplateCopytoDevice(sol.uh, hsol.uh, common.grid.npf*common.components.ncu*common.meshsizes.nf, common.backend);
+    } else {
+        ArraySetValue(sol.uh, zero, common.grid.npf*common.components.ncu*common.meshsizes.nf);
     }
 
     #ifdef HAVE_ENZYME

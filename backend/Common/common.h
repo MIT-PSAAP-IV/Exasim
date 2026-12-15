@@ -52,6 +52,7 @@
 #include <iomanip>
 #include <ostream>
 #include <cstdint>
+#include <array>
 #include <cstring>
 #include <type_traits>
 
@@ -143,11 +144,17 @@ typedef Kokkos::View<dstype*> view_1d;
 #include "composite_hdg_model.hpp"
 #include "memory_tracking.hpp"
 #include <memory>
-namespace fieldsplit { struct Context; }
+namespace fieldsplit {
+struct Context;
+// Composite-HDG solver hooks (CompositeHDG/field_split.hpp), called by the GMRES and PTC
+// solvers; solver-level unit tests that omit field_split.hpp provide no-op definitions.
+template<class... Args> void afterSolve(Context&,Args&&...);
+template<class... Args> bool preconditionedMultiply(Context&,Args&&...);
+}
 #define CPUFREE(x)                                                           \
 {                                                                         \
     if (x != nullptr) {                                                      \
-        fsmemory::released(x); free(x);                                                          \
+        fsmemory::released(x); ::free(x);                                                        \
         x = nullptr;                                                         \
     }                                                                     \
 }
@@ -790,13 +797,15 @@ struct AppNdims {
         nvqoi    = 18, // volume quantities of interest
         ncm      = 19, // components of the physical-state monitor
         nsurfq = 20, // SurfaceQuantities (zero in older inputs)
-        compositehdg = 23, compositebatchsize = 24, compositebc_count = 25
+        compositehdg = 23, compositebatchsize = 24, compositebc_count = 25, compositeasmreuse = 26
     };
 };
 
 template <class T = ::dstype, class I = ::Int>
 struct appstructT {
     using dstype = T; using Int = I;
+    // Composite split resolved from the model contract by readInput (not stored in app.bin).
+    exasim::composite::Split compositeSplit{};
     Int *lsize=nullptr;
     Int *nsize=nullptr;  // data size
     Int *ndims=nullptr;  // dimensions
@@ -1775,6 +1784,12 @@ struct tempstructT {
     // Dedicated LDG finite-difference backup, separate from residual scratch
     // and enclosing Newton/RB snapshots. Allocated lazily; includes w halos.
     Kokkos::View<T*> auxiliaryMatvecBackup;
+#ifdef HAVE_ENZYME
+    // Preserve the input state during each JVP evaluation.
+    std::array<Kokkos::View<T*>, 7> enzymeMatvecBackup;
+    // Keep received primal values until the second MPI residual stage.
+    Kokkos::View<T*> enzymePrimalHalo;
+#endif
     dstype *tempn=nullptr;
     dstype *tempg=nullptr;
     dstype *buffrecv=nullptr;
@@ -1812,6 +1827,10 @@ struct tempstructT {
     {
         // Snapshot scopes fence before returning; release before Kokkos finalizes.
         auxiliaryMatvecBackup = Kokkos::View<T*>();
+#ifdef HAVE_ENZYME
+        for (auto& backup : enzymeMatvecBackup) backup = Kokkos::View<T*>();
+        enzymePrimalHalo = Kokkos::View<T*>();
+#endif
         TemplateFree(tempn, backend); 
         //TemplateFree(tempg, backend); 
         TemplateFree(buffrecv, backend); 
@@ -2107,6 +2126,8 @@ struct solverparamsstruct {
     dstype linearSolverTol;
     dstype nonlinearSolverTol;
     dstype PTCparam;             // pseudo-transient-continuation parameter (set-once config)
+    dstype newtonGmresFirst = 0;  // GMRES cap for Newton iteration 0 (0: off; solversparam trailer)
+    dstype newtonGmresGrowth = 0; // per-iteration growth of that cap (0: off; solversparam trailer)
 };
 
 // QoI / visualization-output configuration: visualization component counts (scalar/vector/tensor),
@@ -2372,6 +2393,7 @@ struct commonstructT {
     meshsizesstruct meshsizes;              // mesh partition element/face/block counts (see above)
     exasim::composite::Config compositeConfig;
     fieldsplit::Context* composite = nullptr; // non-owning; CDiscretization owns it
+    bool asmRefreshRequested = false; // set after a poor linear solve; composite ASM reuse rebuilds next setup
     gridstruct grid;                        // reference-element/discretization sizes (see above)
     componentsstruct components;            // DG-field component counts (see above)
     solutionlayoutstruct layout;            // model-local solution layout: field counts + names (G4)

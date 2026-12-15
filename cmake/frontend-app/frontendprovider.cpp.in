@@ -73,12 +73,27 @@ namespace frontend_generated_source {
 
 } // namespace frontend_generated_source
 
+#ifdef HAVE_ENZYME
+#include "EnzymeJvp.hpp"
+#endif
+
 const ExasimDriverABI& getFrontendGeneratedExasimDriverABI()
 {
     static const ExasimDriverABI abi = [] {
         ExasimDriverABI value;
         value.abi_version = kExasimDriverABIVersion;
         value.struct_size = sizeof(ExasimDriverABI);
+
+#ifdef HAVE_ENZYME
+        value.volume.KokkosFluxJvp = &frontend_generated_source::KokkosFluxJvp;
+        value.volume.KokkosSourceJvp = &frontend_generated_source::KokkosSourceJvp;
+        value.volume.KokkosTdfuncJvp = &frontend_generated_source::KokkosTdfuncJvp;
+        value.volume.KokkosAvfieldJvp = &frontend_generated_source::KokkosAvfieldJvp;
+        value.boundary.KokkosFbouJvp = &frontend_generated_source::KokkosFbouJvp;
+        value.boundary.KokkosUbouJvp = &frontend_generated_source::KokkosUbouJvp;
+        value.iface.KokkosFhatJvp = &frontend_generated_source::KokkosFhatJvp;
+        value.iface.KokkosStabJvp = &frontend_generated_source::KokkosStabJvp;
+#endif
 
         value.volume.KokkosFlux = &frontend_generated_source::KokkosFlux;
         value.volume.KokkosSource = &frontend_generated_source::KokkosSource;
@@ -158,12 +173,15 @@ const ExasimDriverABI& getFrontendGeneratedExasimDriverABI()
 }
 
 // The model author may supply this explicit semantic contract beside the kernels.
-// Requesting compositehdg alone never tags an arbitrary model as CNS5air.
+// Requesting compositehdg alone never tags an arbitrary model as composite-capable.
 #if __has_include("composite_hdg_contract.hpp")
 #include "composite_hdg_contract.hpp"
 #include <composite_hdg_model.hpp>
-#if defined(EXASIM_COMPOSITE_CNS5AIR2D_MODEL_NUMBER) && defined(EXASIM_COMPOSITE_CNS5AIR3D_MODEL_NUMBER)
-#error "Declare exactly one composite model dimension"
+#if (defined(EXASIM_COMPOSITE_CNS5AIR2D_MODEL_NUMBER) + defined(EXASIM_COMPOSITE_CNS5AIR3D_MODEL_NUMBER) + defined(EXASIM_COMPOSITE_MODEL)) > 1
+#error "Declare exactly one composite model (EXASIM_COMPOSITE_MODEL or one CNS5air dimension)"
+#elif defined(EXASIM_COMPOSITE_MODEL)
+// ModelV2: e.g. exasim::composite::reactingFlowModel(id, nd, species, dependent) or splitModel(...).
+EXASIM_DEFINE_COMPOSITE_PROVIDER(EXASIM_COMPOSITE_MODEL, getFrontendGeneratedExasimDriverABI())
 #elif defined(EXASIM_COMPOSITE_CNS5AIR2D_MODEL_NUMBER)
 EXASIM_DEFINE_COMPOSITE_CNS5AIR2D_PROVIDER(
     EXASIM_COMPOSITE_CNS5AIR2D_MODEL_NUMBER, getFrontendGeneratedExasimDriverABI())
@@ -171,6 +189,6 @@ EXASIM_DEFINE_COMPOSITE_CNS5AIR2D_PROVIDER(
 EXASIM_DEFINE_COMPOSITE_CNS5AIR3D_PROVIDER(
     EXASIM_COMPOSITE_CNS5AIR3D_MODEL_NUMBER, getFrontendGeneratedExasimDriverABI())
 #else
-#error "composite_hdg_contract.hpp must explicitly declare a CNS5air model dimension and number"
+#error "composite_hdg_contract.hpp must declare EXASIM_COMPOSITE_MODEL or a CNS5air model dimension and number"
 #endif
 #endif

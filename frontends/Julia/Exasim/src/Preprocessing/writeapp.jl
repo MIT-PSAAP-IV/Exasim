@@ -38,7 +38,12 @@ if !(app.interfacetype in (0, 1))
 end
 app.problem = [app.hybrid appname app.temporalscheme app.torder app.nstage app.convStabMethod app.diffStabMethod app.rotatingFrame app.viscosityModel app.SGSmodel app.ALE app.AV app.linearsolver app.NLiter app.linearsolveriter app.GMRESrestart app.RBdim app.saveSolFreq app.saveSolOpt app.timestepOffset app.stgNmode app.saveSolBouFreq ibs1 app.dae_steps app.saveResNorm app.AVsmoothingInter app.frozenAVflag app.ppdegree app.coupledinterface app.coupledcondition app.coupledboundarycondition app.AVdistfunction app.stgchem app.uniformrefinementlevel app.interfacetype app.problem];
 app.factor = [app.time app.dae_alpha app.dae_beta app.dae_gamma app.dae_epsilon app.factor];
-app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam app.solversparam];
+# Optional Newton GMRES schedule: a marked trailer [first, growth, -9876543] after any
+# user extras, written only when configured (backend/Solution/newton_gmres_cap.hpp).
+ngfirst = isdefined(app, :NewtonGMRESfirst) ? app.NewtonGMRESfirst : 0;
+nggrowth = isdefined(app, :NewtonGMRESgrowth) ? app.NewtonGMRESgrowth : 0.0;
+ngtrailer = (ngfirst != 0 || nggrowth != 0) ? [ngfirst nggrowth -9876543.0] : zeros(1, 0);
+app.solversparam = [app.NLtol app.linearsolvertol app.matvectol app.NLparam reshape(app.solversparam, 1, :) ngtrailer];
 
 ndims = zeros(40,1);
 ndims[1] = app.mpiprocs;  # number of processors
@@ -66,6 +71,9 @@ app.compositehdg in (0, 1) || error("compositehdg must be 0 or 1")
 1 <= app.compositebatchsize <= 2147483647 || error("compositebatchsize must be a positive Int32")
 ndims[24] = app.compositehdg;
 ndims[25] = app.compositebatchsize;
+reuse = isdefined(app, :compositeasmreuse) ? app.compositeasmreuse : 0
+(!(reuse isa Bool) && isfinite(reuse) && 0 <= reuse <= 1000 && isinteger(reuse)) || error("compositeasmreuse must be an integer in [0,1000]")
+ndims[27] = reuse;
 bc = app.compositebc isa Real ? [app.compositebc] : app.compositebc
 all(x -> !(x isa Bool) && isfinite(x) && 1 <= x <= 2147483647 && isinteger(x), bc) ||
     error("compositebc must be a positive Int32 code or vector; use [] for none")
