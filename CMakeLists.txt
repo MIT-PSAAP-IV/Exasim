@@ -680,6 +680,16 @@ else()
   set(_exasim_cxx "${CMAKE_CXX_COMPILER}")
 endif()
 set(_exasim_fwd -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER} -DCMAKE_CXX_COMPILER=${_exasim_cxx})
+# The built-in model set (backend/Model/BuiltIn: default "1;4", or a list, or ALL) is a
+# cache variable of the solver layer. Forward it when the superbuild is given one, so
+# `cmake -DEXASIM_BUILTIN_MODEL_IDS=...` on the top level reaches the library it selects;
+# otherwise the solver layer keeps its own default. The list separator is escaped so
+# ExternalProject passes "1;4;8" as one value.
+set(_exasim_builtin_ids_fwd "")
+if(DEFINED EXASIM_BUILTIN_MODEL_IDS)
+  string(REPLACE ";" "$<SEMICOLON>" _exasim_builtin_ids_esc "${EXASIM_BUILTIN_MODEL_IDS}")
+  set(_exasim_builtin_ids_fwd "-DEXASIM_BUILTIN_MODEL_IDS=${_exasim_builtin_ids_esc}")
+endif()
 if(EXASIM_ENZYME AND DEFINED CMAKE_CUDA_COMPILER)
   list(APPEND _exasim_fwd "-DCMAKE_CUDA_COMPILER=${CMAKE_CUDA_COMPILER}")
 endif()
@@ -728,6 +738,7 @@ ExternalProject_Add(exasim_build
     -DEXASIM_ENZYME:BOOL=${EXASIM_ENZYME}
     -DENZYME_ROOT=${ENZYME_ROOT}
     -DWITH_TEXT2CODE=${WITH_TEXT2CODE} -DWITH_BUILTINMODEL=${WITH_BUILTINMODEL}
+    ${_exasim_builtin_ids_fwd}
     -DEXASIM_BUILD_TESTS=${EXASIM_BUILD_TESTS}
     -DEXASIM_TEXT2CODE=${EXASIM_TEXT2CODE}
     -DEXASIM_BUILD_SHARED_APP=${EXASIM_BUILD_SHARED_APP}
