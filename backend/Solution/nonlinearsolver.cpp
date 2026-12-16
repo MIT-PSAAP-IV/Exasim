@@ -9,6 +9,7 @@
 
 #include "nonlinearsolver.h"
 #include "newton_gmres_cap.hpp"
+#include "newton_schedule.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -321,6 +322,12 @@ SolveStatus CNonlinearSolver<M>::NewtonSolver(ofstream &out, Int N, Int spatialS
     const exasim::NewtonGmresCap gmresCap = exasim::NewtonGmresCap::make(
         disc.common.solverparams.newtonGmresFirst, disc.common.solverparams.newtonGmresGrowth);
     exasim::GmresLimitRestore gmresLimit(disc.common.solverparams.linearSolverMaxIter);
+    // Optional per-update schedule (GMRES limit, preconditioner rebuild/reuse); see
+    // newton_schedule.hpp. Inactive unless a spec or callback is registered.
+    exasim::NewtonSchedule& schedule = exasim::newtonSchedule();
+    const bool scheduled = spatialScheme == 1 && schedule.active();
+    const dstype nrmStart = nrmr;
+    struct ActionReset { int& a; ~ActionReset() { a = 0; } } actionReset{disc.common.preconditionerAction};
 
     // use PTC to solve the system: R(u) = 0
     for (it=0; it<maxit; it++) {
@@ -331,8 +338,24 @@ SolveStatus CNonlinearSolver<M>::NewtonSolver(ofstream &out, Int N, Int spatialS
             cout<<"Newton Iteration: "<<it+1<<",  GMRES iteration cap: "<<disc.common.solverparams.linearSolverMaxIter<<endl;
         }
 
+        if (scheduled) {
+          exasim::NewtonUpdateInfo info;
+          info.step = disc.common.timestate.currentstep;
+          info.stage = disc.common.timestate.currentstage;
+          info.update = it;
+          info.nominalMaxit = gmresLimit.nominal;
+          info.residual0 = nrmStart;
+          info.residual = nrmr;
+          info.tolerance = tol;
+          const exasim::NewtonUpdatePlan plan =
+              schedule.plan(info, disc.common.solverparams.linearSolverMaxIter);
+          disc.common.solverparams.linearSolverMaxIter = plan.gmresMaxit;
+          disc.common.preconditionerAction = int(plan.preconditioner);
+        }
+
         // solve the linear system:  J(u) x = -R(u)
         solv.linearSolve(residual, assembler, disc, prec, out, N, spatialScheme, it, backend);
+        disc.common.preconditionerAction = 0;
         // Captured before the line search; GMRES alone sets these.
         const bool linearConverged = is_finite_bitwise(solv.state.linearSolverRelError) &&
             solv.state.linearSolverRelError <= std::min(0.1,
@@ -464,6 +487,14 @@ SolveStatus CNonlinearSolver<M>::NewtonSolver(ofstream &out, Int N, Int spatialS
 
         if (disc.common.mpiRank==0)
           printf("Newton Iteration: %d, Alpha: %g, Original Norm: %g,  Updated Norm: %g\n", it+1, solv.sys.alpha, nrm0, nrmr);
+
+        if (scheduled) {
+          const auto& sp = disc.common.solverparams;
+          schedule.finish(int(solv.state.linearSolverIter), double(solv.state.linearSolverRelError),
+              is_finite_bitwise(solv.state.linearSolverRelError),
+              std::min(0.1, double(sp.linearSolverTol*solv.state.linearSolverTolFactor)),
+              double(solv.sys.alpha), double(nrmr), disc.common.mpiRank);
+        }
 
         // check convergence
         if (nrmr < tol) {

@@ -2394,6 +2394,7 @@ struct commonstructT {
     exasim::composite::Config compositeConfig;
     fieldsplit::Context* composite = nullptr; // non-owning; CDiscretization owns it
     bool asmRefreshRequested = false; // set after a poor linear solve; composite ASM reuse rebuilds next setup
+    int preconditionerAction = 0;     // exasim::PreconditionerAction for the next setup (Newton schedule); 0: reuse policy decides
     gridstruct grid;                        // reference-element/discretization sizes (see above)
     componentsstruct components;            // DG-field component counts (see above)
     solutionlayoutstruct layout;            // model-local solution layout: field counts + names (G4)

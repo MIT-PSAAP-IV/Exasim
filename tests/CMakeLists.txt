@@ -736,6 +736,12 @@ target_compile_features(unit_newton_gmres_cap PRIVATE cxx_std_17)
 add_test(NAME unit_newton_gmres_cap COMMAND unit_newton_gmres_cap)
 set_tests_properties(unit_newton_gmres_cap PROPERTIES TIMEOUT 30)
 
+# Per-update Newton schedule (GMRES limit, preconditioner rebuild/reuse; header only).
+add_executable(unit_newton_schedule ${CMAKE_CURRENT_SOURCE_DIR}/unit/newton_schedule.cpp)
+target_compile_features(unit_newton_schedule PRIVATE cxx_std_17)
+add_test(NAME unit_newton_schedule COMMAND unit_newton_schedule)
+set_tests_properties(unit_newton_schedule PROPERTIES TIMEOUT 30)
+
 
 # Matching-coupling compact/per-face orientation permutations.
 add_executable(unit_conformal_faceperm ${CMAKE_CURRENT_SOURCE_DIR}/unit/conformal_faceperm.cpp)

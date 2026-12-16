@@ -13,6 +13,7 @@
 #include <limits>
 #include "composite_finite.hpp"
 #include "../../Common/storage_index.hpp"
+#include "../../Solution/newton_schedule.hpp"
 #ifdef HAVE_HIP
 #include "../../Common/hip_storage.hpp"
 #endif
@@ -218,16 +219,22 @@ inline void recover(Context& ctx,double* w,double* f,const double* ve,meshstruct
 }
 // With compositeasmreuse=N the inverse is rebuilt when it is missing, after N setups, or
 // when the previous linear solve was poor (commonstruct::asmRefreshRequested, set by the
-// Newton loop); otherwise the previous inverse is kept. Every rank takes the same decision.
+// Newton loop); otherwise the previous inverse is kept. A Newton schedule plan
+// (commonstruct::preconditionerAction) replaces that policy for its update. Every rank
+// takes the same decision.
 inline void schwarz(Context& ctx,double* BE,const double* AE,resstruct& res,meshstruct& mesh,tempstruct& tmp,commonstruct& c,int backend){
  auto& cache=ctx.asm_cache;
  if(ctx.asm_reuse>0) {
   if(!ctx.asm_fp32)throw std::runtime_error("composite ASM reuse requires the FP32 Schwarz inverse");
-  int refresh=!cache.valid || cache.age>=ctx.asm_reuse || c.asmRefreshRequested;
+  // A Newton schedule plan (common.preconditionerAction) overrides the reuse policy.
+  int refresh=c.preconditionerAction==int(exasim::PreconditionerAction::Rebuild) ? 1 :
+              c.preconditionerAction==int(exasim::PreconditionerAction::Reuse) ? int(!cache.valid) :
+              int(!cache.valid || cache.age>=ctx.asm_reuse || c.asmRefreshRequested);
 #ifdef HAVE_MPI
   MPI_Allreduce(MPI_IN_PLACE,&refresh,1,MPI_INT,MPI_MAX,EXASIM_COMM_LOCAL);
 #endif
   c.asmRefreshRequested=false;
+  exasim::newtonSchedule().noteSetup(refresh!=0);
   if(!refresh){++cache.age;++cache.reuses;return;}
   BE=cache.inverse.data();cache.valid=false;
  }
