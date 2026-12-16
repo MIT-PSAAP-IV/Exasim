@@ -16,6 +16,10 @@ using namespace std;
 template<class T, class I> class CDiscretizationT {
 public:
     commonstructT<T, I> common{};
+    // Arguments of the composite combined-action hook; common.composite stays null here.
+    resstructT<T, I> res{};
+    meshstructT<T, I> mesh{};
+    tempstructT<T, I> tmp{};
 };
 using CDiscretization = CDiscretizationT<dstype, Int>;
 struct GmresModel {};
@@ -52,6 +56,11 @@ public:
 };
 #include "backend/Solver/solver.h"
 #include "backend/Solver/getpoly.cpp"
+// Composite HDG is not built into this solver-level fixture; its solver hooks are no-ops.
+namespace fieldsplit {
+template<class... Args> void afterSolve(Context&,Args&&...) {}
+template<class... Args> bool preconditionedMultiply(Context&,Args&&...) {return false;}
+}
 #include "backend/Solver/gmres.cpp"
 template<class M, class T, class I>
 CSolver<M,T,I>::CSolver(CDiscretization&, Int, ExasimExecutionMode) {}

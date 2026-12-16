@@ -94,6 +94,14 @@ def writeapp(app,filename):
         raise ValueError('pde.compositebatchsize must be a positive integer within int32 range')
     ndims[23] = mode
     ndims[24] = cap
+    reuse = app.get('compositeasmreuse', 0)
+    try:
+        valid_reuse = isscalar(reuse) and isreal(reuse) and isfinite(reuse) and 0 <= reuse <= 1000 and floor(reuse) == reuse
+    except TypeError:
+        valid_reuse = False
+    if not valid_reuse:
+        raise ValueError('pde.compositeasmreuse must be an integer in [0,1000]')
+    ndims[26] = reuse
     bc = numpy.asarray(app.get('compositebc', []))
     if (bc.ndim > 1 or not numpy.issubdtype(bc.dtype, numpy.number) or
             numpy.iscomplexobj(bc) or not numpy.all(numpy.isfinite(bc)) or

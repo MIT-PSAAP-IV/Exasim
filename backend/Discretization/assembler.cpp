@@ -12,6 +12,7 @@
 template <class M, class T, class I>
 void CAssembler<M, T, I>::hdgAssembleLinearSystem(dstype *b, Int backend)
 {
+    EXASIM_PROFILE_SCOPE("hdg.assembly");
     auto& sol = disc.sol; auto& res = disc.res; auto& app = disc.app;
     auto& master = disc.master; auto& mesh = disc.mesh; auto& tmp = disc.tmp;
     auto& common = disc.common;
@@ -23,8 +24,9 @@ void CAssembler<M, T, I>::hdgAssembleLinearSystem(dstype *b, Int backend)
     if constexpr (std::is_same_v<T,double> && std::is_same_v<I,::Int>) {
       if (common.composite) fieldsplit::freeze(*common.composite,sol,app,common);
     }
-    const size_t hs=common.composite?exasim::composite::dimensions(common.grid.nd).HS:size_t(m)*m;
-    const size_t fs=common.composite?exasim::composite::dimensions(common.grid.nd).FS:size_t(n)*m;
+    // Stride helpers also exist (throwing) in the USE_FLOAT Context, which has no dims.
+    const size_t hs=common.composite?size_t(fieldsplit::Hstride(*common.composite)):size_t(m)*m;
+    const size_t fs=common.composite?size_t(fieldsplit::Fstride(*common.composite)):size_t(n)*m;
     fieldsplit::setStorage(res.H,T(0),hs*ne);
     fieldsplit::setStorage(res.F,T(0),fs*ne);
     ArraySetValue(res.Rh, zero, m*ne);
@@ -44,6 +46,7 @@ void CAssembler<M, T, I>::hdgAssembleLinearSystem(dstype *b, Int backend)
 template <class M, class T, class I>
 void CAssembler<M, T, I>::hdgAssembleResidual(dstype *b, Int backend)
 {
+    EXASIM_PROFILE_SCOPE("hdg.residual");
     auto& sol = disc.sol; auto& res = disc.res; auto& app = disc.app;
     auto& master = disc.master; auto& mesh = disc.mesh; auto& tmp = disc.tmp;
     auto& common = disc.common;

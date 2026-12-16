@@ -65,6 +65,9 @@
 #include "wallmodelbuild.h"     // CWallModel decl, used by the constructor
 #include "ioutilities.cpp"
 #include "CompositeHDG/field_split.hpp"
+#ifdef HAVE_MPI
+#include "CompositeHDG/rank_agreement.hpp"
+#endif
 #include "../PointLocator/pointlocator.h"
 
 // #ifdef HAVE_TEXT2CODE
@@ -795,19 +798,26 @@ void CDiscretizationT<T, I>::finalizeConstruction(Int backend, ExasimExecutionMo
       if (!postprocessOnly) {
         const uint64_t nv=uint64_t(npe)*ncu, nt=uint64_t(npf)*nfe*ncu;
         const uint64_t nq=uint64_t(npe)*ncq, elements=common.meshsizes.ne;
-        const uint64_t hs=common.compositeConfig.enabled?uint64_t(exasim::composite::dimensions(common.grid.nd).HS):nt*nt;
-        const uint64_t fs=common.compositeConfig.enabled?uint64_t(exasim::composite::dimensions(common.grid.nd).FS):nv*nt;
-        const uint64_t ps=common.compositeConfig.enabled?uint64_t(exasim::composite::dimensions(common.grid.nd).HS/2):nt*nt;
+        const uint64_t hs=common.compositeConfig.enabled?uint64_t(fieldsplit::dimensions(common).HS):nt*nt;
+        const uint64_t fs=common.compositeConfig.enabled?uint64_t(fieldsplit::dimensions(common).FS):nv*nt;
+        const uint64_t ps=common.compositeConfig.enabled?(uint64_t(fieldsplit::dimensions(common).HS)+1)/2:nt*nt; // FP32 ASM, even float stride
         res.szH=fieldsplit::checkedStorage(hs*elements,"H");
         res.szF=fieldsplit::checkedStorage(fs*elements,"F");
         uint64_t pcount=ps*elements;
         if(!common.compositeConfig.enabled && common.solverparams.preconditioner==0) pcount=uint64_t(ncu)*npf*ncu*npf*nf;
         if(!common.compositeConfig.enabled && common.solverparams.preconditioner==2) pcount=uint64_t(npf)*ncu*npf*ncu*common.nse*common.nnz;
         res.szP=fieldsplit::checkedStorage(pcount,"preconditioner prefix");
-        res.szV=fieldsplit::checkedCount(uint64_t(ncu)*npf*nf*max(common.solverparams.gmresRestart+1,common.solverparams.RBdim),"Krylov/RB");
-        res.szK=fieldsplit::checkedStorage(std::max<uint64_t>((nv*nv+nv*nq+nt*nq+nt*nv)*neb,uint64_t(res.szP)+res.szV),"K arena");
+        res.szV=exasim::index::storageProduct<T>(uint64_t(ncu)*npf*nf,uint64_t(max(common.solverparams.gmresRestart+1,common.solverparams.RBdim)),"Krylov/RB");
+        const auto batchStorage=common.compositeConfig.enabled?fieldsplit::batchStorage(common):
+          fieldsplit::BatchStorage{0,0,0,size_t(nt*nv),size_t(nv*nv),size_t(nv*nq),size_t(nt*nq)};
+        res.szK=fieldsplit::checkedStorage(std::max<uint64_t>((batchStorage.k+batchStorage.d+batchStorage.b+batchStorage.g+(batchStorage.work_in_arena?batchStorage.work:0))*uint64_t(neb),uint64_t(res.szP)+res.szV),"K arena");
         res.szipiv = max(max(npf*nfe,npe)*ncu*neb, ncu*npf*common.meshsizes.nfb);
 
+#ifdef HAVE_MPI
+        // Every rank, before any composite collective: compositehdg and compositeasmreuse
+        // must agree, or a rank could skip a collective its peers enter.
+        fieldsplit::checkRankAgreement(int(common.compositeConfig.enabled),common.compositeConfig.asmReuse,EXASIM_COMM_LOCAL);
+#endif
         if(common.compositeConfig.enabled) {
           const size_t contextBytes=fieldsplit::Context::plannedBytes(common);
           const size_t requiredBytes=8*(res.szH+res.szF+res.szK)+sizeof(Int)*size_t(res.szipiv)+contextBytes;
@@ -828,8 +838,8 @@ void CDiscretizationT<T, I>::finalizeConstruction(Int backend, ExasimExecutionMo
         if (common.compositeConfig.enabled)
           printf("COMPOSITE_HDG rank=%d enabled=%d requested_cap=%d effective_cap=%d H_stride=%zu F_stride=%zu ASM_storage=%s RBdim=%d\n",
                common.mpiRank,int(common.compositeConfig.enabled),common.compositeConfig.batch,neb,
-               common.composite?size_t(exasim::composite::dimensions(common.grid.nd).HS):size_t(npf)*nfe*ncu*npf*nfe*ncu,
-               common.composite?size_t(exasim::composite::dimensions(common.grid.nd).FS):size_t(npe)*ncu*npf*nfe*ncu,
+               common.composite?size_t(fieldsplit::dimensions(common).HS):size_t(npf)*nfe*ncu*npf*nfe*ncu,
+               common.composite?size_t(fieldsplit::dimensions(common).FS):size_t(npe)*ncu*npf*nfe*ncu,
                common.composite?"FP32":"native",common.solverparams.RBdim);
 
         if(common.composite && common.composite->bytes()!=fieldsplit::Context::plannedBytes(common))
@@ -843,10 +853,14 @@ void CDiscretizationT<T, I>::finalizeConstruction(Int backend, ExasimExecutionMo
         // B, D, G share the K block (and it also holds the preconditioner matrix + sys.v
         // Krylov vectors -- see resstruct). Assembly views reserved sequentially after the
         // leading npf*nfe*ncu*npe*ncu*neb block; replaces the inline &K[off + ...] math.
-        res.resetKArena(npf*nfe*ncu*npe*ncu*neb);
-        res.D = res.reserveView(npe*ncu*npe*ncu*neb);
-        res.B = res.reserveView(npe*ncu*npe*ncq*neb);
-        res.G = res.reserveView(npf*nfe*ncu*npe*ncq*neb);
+        res.resetKArena(batchStorage.k*neb);
+        res.D = res.reserveView(batchStorage.d*neb);
+        res.B = res.reserveView(batchStorage.b*neb);
+        res.G = res.reserveView(batchStorage.g*neb);
+        if constexpr(std::is_same_v<T,double>) {
+          if(common.composite && batchStorage.work_in_arena)
+            common.composite->borrowWork(res.reserveView(batchStorage.work*neb),batchStorage.work*neb);
+        }
 
         if (common.couplingparams.coupledinterface>0) {
           res.szRi = npf*ncu12*common.couplingparams.ncie;

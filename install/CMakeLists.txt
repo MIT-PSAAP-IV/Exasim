@@ -115,9 +115,9 @@ endif()
 if(APPLE)
   # weak_import keeps the null check, but Mach-O also needs permission for this
   # one optional symbol to be absent. Keep all other undefined-symbol errors.
-  add_link_options("LINKER:-U,_GetExasimCompositeHdgModelV1")
+  add_link_options("LINKER:-U,_GetExasimCompositeHdgModelV1" "LINKER:-U,_GetExasimCompositeHdgModelV2")
   target_link_options(ExasimHeaders INTERFACE
-    "LINKER:-U,_GetExasimCompositeHdgModelV1")
+    "LINKER:-U,_GetExasimCompositeHdgModelV1" "LINKER:-U,_GetExasimCompositeHdgModelV2")
 endif()
 
 # CUDA: device code must be allowed to call constexpr host functions. text2code (SymEngine's
@@ -198,6 +198,51 @@ set(EXASIM_MAIN_DIR ${EXASIM_DIR}/backend/Main)
 file(GLOB MAIN_SOURCES ${EXASIM_MAIN_DIR}/main.cpp)
 set(T2C_MAIN_SOURCES ${EXASIM_MAIN_DIR}/maint2c.cpp)
 set(KOKKOSKERNEL_MAIN_SOURCES ${EXASIM_MAIN_DIR}/mainkernel.cpp)
+set(EXASIM_COMPOSITE_HDG_OVERRIDE_HEADER "" CACHE FILEPATH
+    "Optional application header specializing whole composite HDG operations")
+if(EXASIM_COMPOSITE_HDG_OVERRIDE_HEADER)
+  if(NOT EXISTS "${EXASIM_COMPOSITE_HDG_OVERRIDE_HEADER}")
+    message(FATAL_ERROR "Composite HDG override header does not exist")
+  endif()
+  add_compile_definitions(EXASIM_COMPOSITE_HDG_OVERRIDE_HEADER="${EXASIM_COMPOSITE_HDG_OVERRIDE_HEADER}")
+endif()
+
+set(EXASIM_HDG_SCHUR_OVERRIDE_HEADER "" CACHE FILEPATH
+    "Optional application header specializing the whole HDG Schur block function")
+if(EXASIM_HDG_SCHUR_OVERRIDE_HEADER)
+  if(NOT EXISTS "${EXASIM_HDG_SCHUR_OVERRIDE_HEADER}")
+    message(FATAL_ERROR "HDG Schur override header does not exist")
+  endif()
+  add_compile_definitions(EXASIM_HDG_SCHUR_OVERRIDE_HEADER="${EXASIM_HDG_SCHUR_OVERRIDE_HEADER}")
+endif()
+
+set(EXASIM_HDG_ASSEMBLY_OVERRIDE_HEADER "" CACHE FILEPATH
+    "Optional application header specializing whole HDG assembly functions")
+if(EXASIM_HDG_ASSEMBLY_OVERRIDE_HEADER)
+  if(NOT EXISTS "${EXASIM_HDG_ASSEMBLY_OVERRIDE_HEADER}")
+    message(FATAL_ERROR "HDG assembly override header does not exist")
+  endif()
+  add_compile_definitions(EXASIM_HDG_ASSEMBLY_OVERRIDE_HEADER="${EXASIM_HDG_ASSEMBLY_OVERRIDE_HEADER}")
+endif()
+
+set(EXASIM_W_EQUATION_OVERRIDE_HEADER "" CACHE FILEPATH
+    "Optional application header specializing the whole auxiliary equation solve")
+if(EXASIM_W_EQUATION_OVERRIDE_HEADER)
+  if(NOT EXISTS "${EXASIM_W_EQUATION_OVERRIDE_HEADER}")
+    message(FATAL_ERROR "Auxiliary equation override header does not exist")
+  endif()
+  add_compile_definitions(EXASIM_W_EQUATION_OVERRIDE_HEADER="${EXASIM_W_EQUATION_OVERRIDE_HEADER}")
+endif()
+
+set(EXASIM_HDG_STORAGE_OVERRIDE_HEADER "" CACHE FILEPATH
+    "Optional application header specializing HDG batch allocation policy")
+if(EXASIM_HDG_STORAGE_OVERRIDE_HEADER)
+  if(NOT EXISTS "${EXASIM_HDG_STORAGE_OVERRIDE_HEADER}")
+    message(FATAL_ERROR "HDG storage override header does not exist")
+  endif()
+  add_compile_definitions(EXASIM_HDG_STORAGE_OVERRIDE_HEADER="${EXASIM_HDG_STORAGE_OVERRIDE_HEADER}")
+endif()
+
 set(EXASIM_SOLVER_SOURCES ${EXASIM_MAIN_DIR}/ExasimSolver.cpp ${EXASIM_MAIN_DIR}/text2codeapp.cpp)
 
 function(add_exasim_static_library target output_name)
@@ -841,7 +886,7 @@ macro(register_exasim_export_target target export_name requires_mpi)
     list(APPEND EXASIM_EXPORT_TARGETS ${target})
     if(APPLE)
       target_link_options(${target} INTERFACE
-        "LINKER:-U,_GetExasimCompositeHdgModelV1")
+        "LINKER:-U,_GetExasimCompositeHdgModelV1" "LINKER:-U,_GetExasimCompositeHdgModelV2")
     endif()
     if(${requires_mpi})
       target_link_libraries(${target} PUBLIC MPI::MPI_CXX)

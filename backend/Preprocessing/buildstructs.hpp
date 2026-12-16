@@ -145,6 +145,7 @@ inline appstructT<T,I> buildAppStruct(const PDE& pde)
     app.ndims[AppNdims::compositehdg] = exasim::composite::integer(pde.compositehdg, "compositehdg", 0, 1);
     app.ndims[AppNdims::compositebatchsize] = exasim::composite::integer(pde.compositebatchsize, "compositebatchsize", 1, 2147483647);
     app.ndims[AppNdims::compositebc_count] = static_cast<Int>(compositebc.size());
+    app.ndims[AppNdims::compositeasmreuse] = exasim::composite::integer(pde.compositeasmreuse, "compositeasmreuse", 0, exasim::composite::maxAsmReuse);
     std::copy(compositebc.begin(), compositebc.end(), app.ndims+40);
 
     // ---- nsize (30 entries, sub-array sizes) ----
