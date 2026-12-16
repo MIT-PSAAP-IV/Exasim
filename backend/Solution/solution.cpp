@@ -154,6 +154,12 @@ void CSolution<M>::SaveState()
     if (disc.common.components.nco > 0 && disc.sol.szodg > 0)
         ArrayCopy(disc.common.cublasHandle, snapshot.odg, disc.sol.odg, disc.sol.szodg, backend);
 
+    // The physical time is part of the state a coupling driver rolls back to: it
+    // re-solves the same time step from the saved solution, and RunTimeDependent
+    // starts each step from timestate.time. Without this, every re-solve advanced
+    // the clock by dt (steady and pseudo-time solves do not read it).
+    snapshot.timestate.time = disc.common.timestate.time;
+
     snapshot.initialized = true;
 }
 
@@ -164,6 +170,8 @@ void CSolution<M>::RestoreState()
 
     if (snapshot.initialized == false)
         error("No saved PDE state is available to restore.");
+
+    disc.common.timestate.time = snapshot.timestate.time;
 
     if (disc.sol.szudg > 0)
         ArrayCopy(disc.common.cublasHandle, disc.sol.udg, snapshot.udg, disc.sol.szudg, backend);
