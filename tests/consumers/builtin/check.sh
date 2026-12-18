@@ -33,15 +33,15 @@ awk '
     exit bad
   }' "$run/run.log" || exit 1
 
-steps_capped=$(grep -c "finished after" "$run/run.log")
-steps_base=$(grep -c "finished after" "$base/run.log")
+steps_capped=$(grep -a -c "finished after" "$run/run.log")
+steps_base=$(grep -a -c "finished after" "$base/run.log")
 if [ "$steps_capped" -le "$steps_base" ]; then
   echo "FAIL[schedule]: capped run took $steps_capped Newton steps, uncapped $steps_base"; exit 1
 fi
 
 # Converged: the last Newton update reaches NewtonTol from pdeapp.txt.
 tol="$(sed -n 's/^[[:space:]]*NewtonTol[[:space:]]*=[[:space:]]*\([^;]*\);.*/\1/p' "$run/pdeapp.txt" | head -1)"
-final="$(grep -o 'Updated Norm: [^ ]*' "$run/run.log" | tail -1 | awk '{print $3}')"
+final="$(grep -a -o 'Updated Norm: [^ ]*' "$run/run.log" | tail -1 | awk '{print $3}')"
 [ -n "$tol" ] && [ -n "$final" ] || { echo "FAIL[schedule]: no NewtonTol or Newton residual found"; exit 1; }
 awk "BEGIN{exit !(($final)+0 < ($tol)+0)}" \
   || { echo "FAIL[schedule]: final Newton residual $final >= NewtonTol $tol"; exit 1; }
