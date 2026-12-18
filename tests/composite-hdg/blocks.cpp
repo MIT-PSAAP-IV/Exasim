@@ -58,8 +58,9 @@ int main() {
     rejects([&]{limitBlockIntervals(original.data(),9,18,3,6,on);});
     rejects([&]{limitBlockIntervals(original.data(),9,19,3,7,on);});
     rejects([&]{limitBlockIntervals(original.data(),9,18,3,7,Config{true,0});});
-    for (const std::vector<int>& invalid : {std::vector<int>{0,1,0}, {1,0,0}, {2,2,0}, {1,3,0},
-                                          {1,1,0,1,2,1}, {1,1,0,3,3,1}})
+    const std::vector<std::vector<int>> invalids{{0,1,0}, {1,0,0}, {2,2,0}, {1,3,0},
+                                                 {1,1,0,1,2,1}, {1,1,0,3,3,1}};
+    for (const std::vector<int>& invalid : invalids)
         rejects([&]{limitBlockIntervals(invalid.data(),int(invalid.size()),2,int(invalid.size()/3),3,on);});
     const int huge[]={1,INT_MAX,0};
     rejects([&]{limitBlockIntervals(huge,3,INT_MAX,1,INT_MAX,Config{true,1});});
