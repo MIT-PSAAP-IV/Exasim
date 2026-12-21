@@ -115,9 +115,9 @@ endif()
 if(APPLE)
   # weak_import keeps the null check, but Mach-O also needs permission for this
   # one optional symbol to be absent. Keep all other undefined-symbol errors.
-  add_link_options("LINKER:-U,_GetExasimCompositeHdgModelV1")
+  add_link_options("LINKER:-U,_GetExasimCompositeHdgModelV1" "LINKER:-U,_GetExasimCompositeHdgModelV2")
   target_link_options(ExasimHeaders INTERFACE
-    "LINKER:-U,_GetExasimCompositeHdgModelV1")
+    "LINKER:-U,_GetExasimCompositeHdgModelV1" "LINKER:-U,_GetExasimCompositeHdgModelV2")
 endif()
 
 # CUDA: device code must be allowed to call constexpr host functions. text2code (SymEngine's
@@ -841,7 +841,7 @@ macro(register_exasim_export_target target export_name requires_mpi)
     list(APPEND EXASIM_EXPORT_TARGETS ${target})
     if(APPLE)
       target_link_options(${target} INTERFACE
-        "LINKER:-U,_GetExasimCompositeHdgModelV1")
+        "LINKER:-U,_GetExasimCompositeHdgModelV1" "LINKER:-U,_GetExasimCompositeHdgModelV2")
     endif()
     if(${requires_mpi})
       target_link_libraries(${target} PUBLIC MPI::MPI_CXX)

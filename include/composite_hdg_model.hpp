@@ -1,7 +1,10 @@
 #pragma once
 
 #include "driver_abi.hpp"
+#include "composite_config.hpp"
+#include <initializer_list>
 #include <stdexcept>
+#include <utility>
 
 namespace exasim::composite {
 
@@ -129,5 +132,122 @@ inline ModelV1 requireModel(const ExasimDriverABI& abi, int modelnumber, int nd=
     GetExasimCompositeHdgModelV1(const ExasimDriverABI* abi, int modelnumber) { \
         static const exasim::composite::Cns5air2dProvider provider( \
             (MODEL_NUMBER), (ABI_EXPRESSION)); \
+        return provider.query(abi, modelnumber); \
+    }
+
+namespace exasim::composite {
+// ---------------------------------------------------------------------------
+// Contract version 2: any reacting-flow species count, or a model-defined split.
+//
+// basis == reactingFlow: conserved order [rho_1..rho_species, m_1..m_nd, E], w[0] is
+//   temperature and HdgSourcew its local residual (as for ModelV1); `dependent` is the
+//   dependent species of the composition basis. Groups are fixed: flow/thermal (nd+2,
+//   coupled) and species-1 composition directions (trace-diagonal).
+// basis == modelBasis: `groups` consecutive groups of transformed components with the
+//   given sizes and trace-diagonal flags. `transform` fills, for n points, the row-major
+//   ncu x ncu matrix L (new = L * old) from the conserved state; nullptr means identity
+//   (groups of consecutive conserved components). L must be invertible at every point.
+//   u holds the point states component-major (u[k + n*j]); w is the point w state for
+//   volume points and nullptr for trace points. Arrays are in the backend's memory space.
+using BasisFn=void(*)(double* L,const double* u,const double* w,const double* uinf,const double* param,
+                      double time,int modelnumber,int n,int ncu,int ncw,int nd);
+struct ModelV2 {
+    unsigned version = 2;
+    unsigned size = sizeof(ModelV2);
+    unsigned basis = unresolved;
+    int modelnumber = 0, nd = 0, ncu = 0;
+    int species = 0, dependent = 0;
+    ExasimDriverABI::HdgElementJacFn sourcew = nullptr;
+    int groups = 0, groupSize[maxGroups] = {}, groupDiagonal[maxGroups] = {};
+    BasisFn transform = nullptr;
+};
+inline ModelV2 reactingFlowModel(int modelnumber,int nd,int species,int dependent) {
+    ModelV2 m; m.basis=reactingFlow; m.modelnumber=modelnumber; m.nd=nd; m.ncu=species+nd+1;
+    m.species=species; m.dependent=dependent; return m;
+}
+// groups: {size, trace-diagonal} pairs in transformed-component order.
+inline ModelV2 splitModel(int modelnumber,int nd,int ncu,std::initializer_list<std::pair<int,bool>> groups,BasisFn transform=nullptr) {
+    ModelV2 m; m.basis=modelBasis; m.modelnumber=modelnumber; m.nd=nd; m.ncu=ncu; m.transform=transform;
+    if(groups.size()>size_t(maxGroups))throw std::invalid_argument("compositehdg: too many split groups");
+    for(auto g:groups){m.groupSize[m.groups]=g.first;m.groupDiagonal[m.groups]=g.second?1:0;++m.groups;}
+    return m;
+}
+inline Split split(const ModelV2& m) {
+    if(m.basis==reactingFlow)return reactingSplit(m.species,m.dependent);
+    Split s; s.basis=m.basis; s.groups=m.groups;
+    for(int g=0;g<maxGroups;++g){s.size[g]=m.groupSize[g];s.diagonal[g]=m.groupDiagonal[g];}
+    return s;
+}
+// Structural checks shared by the provider and the backend.
+inline void validateModel(const ModelV2& m,const ExasimDriverABI& abi) {
+    if(m.version!=2 || m.size!=sizeof(ModelV2) || (m.nd!=2 && m.nd!=3) || m.ncu<1)
+        throw std::invalid_argument("compositehdg: malformed ModelV2 declaration");
+    if(!validDriver(abi))throw std::invalid_argument("compositehdg: incompatible driver ABI");
+    const auto sizes=abi.GetModelSizes?abi.GetModelSizes(m.modelnumber):ModelSizes{};
+    if((abi.ncu && abi.ncu!=m.ncu) || (sizes.ncu && sizes.ncu!=m.ncu))
+        throw std::invalid_argument("compositehdg: ModelV2 ncu disagrees with the model ABI");
+    if(m.basis==reactingFlow) {
+        if(!m.sourcew || m.sourcew!=abi.hdgjac.HdgSourcew || (abi.ncw && abi.ncw!=1) || (sizes.ncw && sizes.ncw!=1))
+            throw std::invalid_argument("compositehdg: reacting flow needs one w field and the model's HdgSourcew");
+    } else if(m.basis!=modelBasis) throw std::invalid_argument("compositehdg: unknown ModelV2 basis");
+    // Group and species counts against the component count.
+    dimensions(m.nd,1,1,2*m.nd,m.ncu,m.ncu*(m.nd+1),0,split(m));
+}
+// Binds a declaration to the model implementation, as Cns5airProvider does for ModelV1.
+class ModelProvider {
+    ExasimDriverABI expected_;
+    ModelV2 model_;
+public:
+    ModelProvider(ModelV2 model,const ExasimDriverABI& expected):expected_(expected),model_(model) {
+        if(model_.basis==reactingFlow)model_.sourcew=expected.hdgjac.HdgSourcew;
+        validateModel(model_,expected_);
+    }
+    const ModelV2* query(const ExasimDriverABI* actual,int modelnumber) const {
+        return actual && modelnumber==model_.modelnumber && samePhysics(expected_,*actual) ? &model_ : nullptr;
+    }
+};
+} // namespace exasim::composite
+
+#if defined(__APPLE__)
+extern "C" const exasim::composite::ModelV2*
+GetExasimCompositeHdgModelV2(const ExasimDriverABI*, int modelnumber) __attribute__((weak_import));
+#elif defined(__GNUC__) || defined(__clang__)
+extern "C" const exasim::composite::ModelV2*
+GetExasimCompositeHdgModelV2(const ExasimDriverABI*, int modelnumber) __attribute__((weak));
+#endif
+
+namespace exasim::composite {
+// The model as the backend uses it, from a ModelV2 or (for CNS5air) a ModelV1 declaration.
+struct Model {
+    int modelnumber = 0;
+    Split split;
+    ExasimDriverABI::HdgElementJacFn sourcew = nullptr;
+    BasisFn transform = nullptr;
+};
+inline Model resolveModel(const ExasimDriverABI& abi,int modelnumber,int nd) {
+#if defined(__GNUC__) || defined(__clang__)
+    if(GetExasimCompositeHdgModelV2 && validDriver(abi)) {
+        if(const auto* m=GetExasimCompositeHdgModelV2(&abi,modelnumber)) {
+            validateModel(*m,abi);
+            if(m->modelnumber!=modelnumber || m->nd!=nd)
+                throw std::invalid_argument("compositehdg: ModelV2 declaration is for another model or dimension");
+            return {modelnumber,split(*m),m->sourcew,m->transform};
+        }
+    }
+    if(!GetExasimCompositeHdgModelV1 && GetExasimCompositeHdgModelV2)
+        throw std::invalid_argument("compositehdg needs a registered ModelV2 provider for this model; see backend/Model/CompositeHDG.txt");
+#endif
+    const auto v1=requireModel(abi,modelnumber,nd);
+    return {modelnumber,legacySplit(),v1.sourcew,nullptr};
+}
+} // namespace exasim::composite
+
+// One provider export per program (in the translation unit with the ABI getter):
+//   EXASIM_DEFINE_COMPOSITE_PROVIDER(exasim::composite::reactingFlowModel(100,3,7,3), abi)
+#define EXASIM_DEFINE_COMPOSITE_PROVIDER(MODEL_EXPRESSION, ABI_EXPRESSION) \
+    extern "C" const exasim::composite::ModelV2* \
+    GetExasimCompositeHdgModelV2(const ExasimDriverABI* abi, int modelnumber) { \
+        static const exasim::composite::ModelProvider provider( \
+            (MODEL_EXPRESSION), (ABI_EXPRESSION)); \
         return provider.query(abi, modelnumber); \
     }

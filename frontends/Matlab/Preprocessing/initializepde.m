@@ -102,6 +102,7 @@ pde.GMRESortho = 0;
 pde.preconditioner = 1;
 pde.compositehdg = 0;
 pde.compositebatchsize = 1024;
+pde.compositeasmreuse = 0; % keep the composite Schwarz inverse for this many setups (0: rebuild each)
 pde.compositebc = []; % full composite trace coupling on selected BC codes
 pde.precMatrixType = 0;
 pde.ppdegree = 0;

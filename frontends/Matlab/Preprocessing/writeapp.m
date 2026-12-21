@@ -78,6 +78,9 @@ assert((isnumeric(app.compositehdg) || islogical(app.compositehdg)) && isreal(ap
 assert(isnumeric(app.compositebatchsize) && isreal(app.compositebatchsize) && isscalar(app.compositebatchsize) && isfinite(app.compositebatchsize) && app.compositebatchsize >= 1 && app.compositebatchsize <= 2147483647 && fix(app.compositebatchsize) == app.compositebatchsize, 'pde.compositebatchsize must be a positive integer within int32 range');
 ndims(24) = app.compositehdg;
 ndims(25) = app.compositebatchsize;
+if ~isfield(app,'compositeasmreuse'), app.compositeasmreuse = 0; end
+assert(isnumeric(app.compositeasmreuse) && isreal(app.compositeasmreuse) && isscalar(app.compositeasmreuse) && isfinite(app.compositeasmreuse) && app.compositeasmreuse >= 0 && app.compositeasmreuse <= 1000 && fix(app.compositeasmreuse) == app.compositeasmreuse, 'pde.compositeasmreuse must be an integer in [0,1000]');
+ndims(27) = app.compositeasmreuse;
 if ~isfield(app,'compositebc'), app.compositebc = []; end
 bc = app.compositebc;
 assert(isnumeric(bc) && isreal(bc) && (isempty(bc) || isvector(bc)) && all(isfinite(bc(:))) && all(bc(:) >= 1 & bc(:) <= 2147483647 & fix(bc(:)) == bc(:)), 'pde.compositebc must be a positive int32 code or vector; use [] for none');

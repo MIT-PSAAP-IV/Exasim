@@ -85,6 +85,16 @@ int main() {
   try { decodeNewtonGmres(markedBad, 7); } catch (const std::invalid_argument&) { threw = true; }
   EXPECT(threw);
 
+  // Rebuild decision after a GMRES solve (configured limit 200, scheduled cap 20).
+  using exasim::linearSolvePoor;
+  EXPECT(!linearSolvePoor(true, 1e-9, 1e-8, 15, 200, 200));    // converged
+  EXPECT(linearSolvePoor(true, 1e-3, 1e-8, 200, 200, 200));    // hit the configured limit
+  EXPECT(linearSolvePoor(true, 1e-3, 1e-8, 15, 200, 200));     // breakdown, no schedule
+  EXPECT(!linearSolvePoor(true, 1e-3, 1e-8, 20, 20, 200));     // used up the scheduled cap
+  EXPECT(linearSolvePoor(true, 1e-3, 1e-8, 7, 20, 200));       // breakdown below the cap
+  EXPECT(!linearSolvePoor(true, 1e-9, 1e-8, 7, 20, 200));      // converged below the cap
+  EXPECT(linearSolvePoor(false, 0, 1e-8, 20, 20, 200));        // non-finite, even when capped
+
   // pdeapp.txt values: strict scalars, validated before they reach app.bin.
   EXPECT(exasim::parseNewtonGmresGrowth(" 1.5 ") == 1.5 && exasim::parseNewtonGmresGrowth("0") == 0);
   EXPECT(exasim::parseNewtonGmresGrowth("2") == 2);
