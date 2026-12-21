@@ -25,13 +25,18 @@ fail() {  # fail <message> <log>
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXASIM_BUILD="${EXASIM_BUILD:-$REPO-build}"
-INSTALL_PREFIX="${INSTALL_PREFIX:-/tmp/exasim_surfq_meshadapt_install}"
+TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/exasim-surfq-meshadapt.XXXXXX")"
+if [ -n "${INSTALL_PREFIX:-}" ]; then
+  mkdir -p "$INSTALL_PREFIX"
+  INSTALL_PREFIX="$(mktemp -d "$INSTALL_PREFIX/exasim-surfq-meshadapt.XXXXXX")"
+else
+  INSTALL_PREFIX="$TEST_DIR/install"
+fi
 KOKKOS_DIR="${KOKKOS_DIR:-$REPO/deps/kokkos/buildserial}"
 PY="${PYTHON3:-python3}"
-BDIR="/tmp/exasim_surfq_meshadapt_build"
-RDIR="/tmp/exasim_surfq_meshadapt_run"
+BDIR="$TEST_DIR/build"
+RDIR="$TEST_DIR/run"
 
-rm -rf "$INSTALL_PREFIX" "$BDIR" "$RDIR"
 cmake --install "$EXASIM_BUILD" --prefix "$INSTALL_PREFIX" > "$RDIR.install.log" 2>&1 \
   || fail "cmake --install failed" "$RDIR.install.log"
 if [ ! -x "$INSTALL_PREFIX/bin/text2code" ]; then
@@ -94,6 +99,7 @@ if ! ( cd "$RDIR" && EXASIM_PREFIX="$INSTALL_PREFIX" "$INSTALL_PREFIX/bin/text2c
 fi
 cmake -S "$REPO/apps/sharedlibrary" -B "$BDIR" \
   -D "CMAKE_PREFIX_PATH=$INSTALL_PREFIX;$KOKKOS_DIR" -DExasim_DIR="$INSTALL_PREFIX" \
+  -DCMAKE_BUILD_TYPE=Release \
   -DEXASIM_MPI=OFF -DEXASIM_CUDA=OFF -DEXASIM_HIP=OFF \
   ${CC:+-DCMAKE_C_COMPILER="$CC"} ${CXX:+-DCMAKE_CXX_COMPILER="$CXX"} \
   > "$BDIR.cfg.log" 2>&1 || fail "exasimapp configure" "$BDIR.cfg.log"

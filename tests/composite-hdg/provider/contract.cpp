@@ -23,7 +23,7 @@ int main() {
     assert(good.modelnumber == 100 && good.sourcew == fixtureJac);
     assert(!provider.query(nullptr, 100));
     rejects([&] { requireModel(expected, 101); });
-    for (int field = 0; field < 6; ++field) {
+    for (int field = 0; field < 7; ++field) {
         auto changed = expected;
         if (field == 0) changed.hdgjac.HdgFlux = otherJac;
         if (field == 1) changed.hdgjac.HdgSource = otherJac;
@@ -34,6 +34,7 @@ int main() {
             [](dstype*, const dstype*, const dstype*, const dstype*, const dstype*,
                const dstype*, const dstype*, dstype, int, int, int, int, int,
                int, int, int, int, int, int) {};
+        if (field == 6) changed.hdgjac.HdgTdfunc = otherJac;
         rejects([&] { requireModel(changed, 100); });
     }
     for (int fault = 0; fault < 6; ++fault) {

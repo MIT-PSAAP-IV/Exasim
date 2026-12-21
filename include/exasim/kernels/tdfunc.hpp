@@ -8,6 +8,7 @@
 #pragma once
 
 #include <Kokkos_Core.hpp>
+#include <stdexcept>
 
 #include "../common.h"
 #include "../model.hpp"
@@ -39,6 +40,41 @@ void tdfunc_kernel(T* f,
         T m_local[ncu];
         M::tdfunc(m_local, x, uq, v, w, param, uinf, t);
         for (int k = 0; k < ncu; ++k) f[k * ng + i] = m_local[k];
+    });
+}
+
+// HDG value and partials, with the same component-major layout as Source.
+template <class M, class T=dstype, class I=Int>
+void hdg_tdfunc_kernel(T* f, T* f_udg, T* f_wdg,
+                       const T* xdg, const T* udg, const T* odg,
+                       const T* wdg, const T* uinf, const T* param,
+                       T t, int /*modelnumber*/, int ng,
+                       int /*nc*/, int /*ncu*/, int /*nd*/, int /*ncx*/,
+                       int /*nco*/, int /*ncw*/)
+{
+    static_assert(is_tdfunc_model_v<M>);
+    if constexpr (!detail::has_explicit_mass_partials_v<M, VolumeDefaults<M,T>>)
+        throw std::logic_error("Custom HDG tdfunc requires mass Jacobians or tdfunc_state_independent=true");
+
+    constexpr int nd=M::nd, ncu=M::ncu, ncw=M::ncw, nco=M::nco;
+    constexpr int nc=ncu*(1+nd);
+    Kokkos::parallel_for("exasim::hdg_tdfunc_kernel", ng, KOKKOS_LAMBDA(const size_t i) {
+        (void)odg; (void)wdg; (void)f_wdg;
+        T x[nd], uq[nc], v[nco>0?nco:1], w[ncw>0?ncw:1];
+        for(int k=0;k<nd;++k) x[k]=xdg[k*ng+i];
+        for(int k=0;k<nc;++k) uq[k]=udg[k*ng+i];
+        if constexpr(nco>0) for(int k=0;k<nco;++k) v[k]=odg[k*ng+i];
+        if constexpr(ncw>0) for(int k=0;k<ncw;++k) w[k]=wdg[k*ng+i];
+        T m[ncu], m_uq[ncu*nc];
+        M::tdfunc(m,x,uq,v,w,param,uinf,t);
+        M::tdfunc_jac_uq(m_uq,x,uq,v,w,param,uinf,t);
+        for(int k=0;k<ncu;++k) f[k*ng+i]=m[k];
+        for(int k=0;k<ncu*nc;++k) f_udg[k*ng+i]=m_uq[k];
+        if constexpr(ncw>0) {
+            T m_w[ncu*ncw];
+            M::tdfunc_jac_w(m_w,x,uq,v,w,param,uinf,t);
+            for(int k=0;k<ncu*ncw;++k) f_wdg[k*ng+i]=m_w[k];
+        }
     });
 }
 

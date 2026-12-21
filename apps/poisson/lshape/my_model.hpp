@@ -35,6 +35,8 @@ struct PdeModel : ModelDefaults<PdeModel> {
         f[0] = 1.0;
     }
 
+    static constexpr bool tdfunc_state_independent = true;
+
     KOKKOS_INLINE_FUNCTION static
     void tdfunc(double f[], const double x[], const double uq[], const double v[], const double w[], const double mu[], const double uinf[], double t) {
 

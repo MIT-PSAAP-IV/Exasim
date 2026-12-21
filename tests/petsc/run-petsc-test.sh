@@ -9,7 +9,7 @@
 #
 # Env (all optional):
 #   EXASIM_BUILD     Exasim build dir to install from   (default: $REPO-build)
-#   INSTALL_PREFIX   where to install Exasim            (default: /tmp/exasim_install_petsc)
+#   INSTALL_PREFIX   base directory for the temporary Exasim install (default: test directory)
 #   KOKKOS_DIR       Kokkos install/build dir           (default: $REPO/deps/kokkos/buildserial)
 #   PETSC_PREFIX     PETSc install prefix               (default: $CONDA_PREFIX, the toolchain
 #                                                         that builds Exasim; ships PETSc+open-mpi)
@@ -17,7 +17,6 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EXASIM_BUILD="${EXASIM_BUILD:-$REPO-build}"
-INSTALL_PREFIX="${INSTALL_PREFIX:-/tmp/exasim_install_petsc}"
 KOKKOS_DIR="${KOKKOS_DIR:-$REPO/deps/kokkos/buildserial}"
 PETSC_PREFIX="${PETSC_PREFIX:-${CONDA_PREFIX:-}}"
 
@@ -30,9 +29,15 @@ fi
 echo "[petsc-test] PETSc $(PKG_CONFIG_PATH="$PCP:${PKG_CONFIG_PATH:-}" pkg-config --modversion petsc) at ${PETSC_PREFIX:-<default>}"
 
 # ---- install Exasim from the build dir ----
-rm -rf "$INSTALL_PREFIX"
-cmake --install "$EXASIM_BUILD" --prefix "$INSTALL_PREFIX" > /tmp/_petsc_install.log 2>&1 \
-  || { echo "FAIL: cmake --install (see /tmp/_petsc_install.log)"; exit 1; }
+TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/exasim-petsc.XXXXXX")" || exit 1
+if [ -n "${INSTALL_PREFIX:-}" ]; then
+  mkdir -p "$INSTALL_PREFIX" || exit 1
+  INSTALL_PREFIX="$(mktemp -d "$INSTALL_PREFIX/exasim-petsc.XXXXXX")" || exit 1
+else
+  INSTALL_PREFIX="$TEST_DIR/install"
+fi
+cmake --install "$EXASIM_BUILD" --prefix "$INSTALL_PREFIX" > "$TEST_DIR/install.log" 2>&1 \
+  || { echo "FAIL: cmake --install (see $TEST_DIR/install.log)"; exit 1; }
 
 # ---- configure + build the PETSc consumer out-of-tree (find_package only) ----
 # Each consumer dir under tests/petsc/ is a self-checking executable (PETSc drives
@@ -42,7 +47,7 @@ for dir in "$REPO"/tests/petsc/*/; do
   [ -f "$dir/CMakeLists.txt" ] || continue
   name="$(basename "$dir")"
   echo "=== petsc consumer: $name ==="
-  bdir="/tmp/petsc_${name}_build"; rm -rf "$bdir"
+  bdir="$TEST_DIR/${name}_build"
   cmake -S "$dir" -B "$bdir" \
         -D "CMAKE_PREFIX_PATH=$INSTALL_PREFIX;$KOKKOS_DIR" \
         ${PETSC_PREFIX:+-DPETSC_PREFIX="$PETSC_PREFIX"} \
@@ -53,7 +58,7 @@ for dir in "$REPO"/tests/petsc/*/; do
   echo "  [build] out-of-tree find_package build ok"
 
   exe="$(find "$bdir" -maxdepth 1 -type f -perm -u+x ! -name '*.cmake' | head -1)"
-  rdir="/tmp/petsc_${name}_run"; rm -rf "$rdir"; mkdir -p "$rdir"
+  rdir="$TEST_DIR/${name}_run"; mkdir -p "$rdir"
   if ( cd "$rdir" && EXASIM_DATA_DIR="$INSTALL_PREFIX/share/exasim" "$exe" > run.log 2>&1 ); then
     sed 's/^/  | /' "$rdir/run.log"
     echo "  [run] PASS"

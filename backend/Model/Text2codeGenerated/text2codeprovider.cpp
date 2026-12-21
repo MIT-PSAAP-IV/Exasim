@@ -63,6 +63,10 @@ using namespace std;
 #include "HdgFext.cpp"
 #include "HdgFextonly.cpp"
 #include "HdgSource.cpp"
+#if __has_include("HdgTdfunc.cpp")
+#include "HdgTdfunc.cpp"
+#define EXASIM_T2C_HAS_MASS_JACOBIAN 1
+#endif
 #include "HdgMaterialstate.cpp"
 #include "HdgSourcew.cpp"
 #include "HdgSourcewonly.cpp"
@@ -121,6 +125,10 @@ const ExasimDriverABI& getText2codeGeneratedExasimDriverABI()
 
         value.hdgjac.HdgFlux = &text2code_generated_source::HdgFlux;
         value.hdgjac.HdgSource = &text2code_generated_source::HdgSource;
+#ifdef EXASIM_T2C_HAS_MASS_JACOBIAN
+        value.hdgjac.HdgTdfunc = &text2code_generated_source::KokkosTdfunc;
+#undef EXASIM_T2C_HAS_MASS_JACOBIAN
+#endif
         value.hdgjac.HdgMaterialstate = &text2code_generated_source::HdgMaterialstate;
         value.hdgjac.HdgSourcew = &text2code_generated_source::HdgSourcew;
         value.hdgjac.HdgSourcewonly = &text2code_generated_source::HdgSourcewonly;
