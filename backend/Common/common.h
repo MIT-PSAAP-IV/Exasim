@@ -40,6 +40,7 @@
  */
 #ifndef __COMMON_H__
 #define __COMMON_H__
+#include "algorithm_profile.hpp"
 
 // Standard headers used directly below (filesystem path/dir helpers, string,
 // containers). Included here so common.h is self-contained for consumers that
@@ -143,7 +144,13 @@ typedef Kokkos::View<dstype*> view_1d;
 #include "composite_hdg_model.hpp"
 #include "memory_tracking.hpp"
 #include <memory>
-namespace fieldsplit { struct Context; }
+namespace fieldsplit {
+struct Context;
+// Composite-HDG solver hooks (CompositeHDG/field_split.hpp), called by the GMRES and PTC
+// solvers; solver-level unit tests that omit field_split.hpp provide no-op definitions.
+template<class... Args> void afterSolve(Context&,Args&&...);
+template<class... Args> bool preconditionedMultiply(Context&,Args&&...);
+}
 #define CPUFREE(x)                                                           \
 {                                                                         \
     if (x != nullptr) {                                                      \
@@ -1658,8 +1665,8 @@ struct resstructT {
     
     Int *ipiv=nullptr;    
     
-    Int szRi=0, szHi=0, szKi=0, szGi=0, szV=0;
-    std::size_t szP=0, szH=0, szK=0, szF=0; // persistent matrix and arena extents
+    Int szRi=0, szHi=0, szKi=0, szGi=0;
+    std::size_t szP=0, szH=0, szK=0, szF=0, szV=0; // persistent matrix and arena extents
     Int szipiv=0, szG=0, szB=0, szD=0, szE=0, szC=0, szMass=0, szMinv=0, szMass2=0, szMinv2=0;
     Int szRq=0, szRu=0, szRh=0, szRuf=0, szRue=0, szRqf=0, szRqe=0;
     // 1 when F and H alias INTO the K block (the LDG block-Jacobi arena, AllocateLDGBlockJacobianMemory).

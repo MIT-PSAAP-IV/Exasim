@@ -71,6 +71,11 @@ public:
 #include "backend/Preconditioning/preconditioner.cpp"
 #include "backend/Solver/solver.h"
 #include "backend/Solver/getpoly.cpp"
+// Composite HDG is not built into this solver-level fixture; its solver hooks are no-ops.
+namespace fieldsplit {
+template<class... Args> void afterSolve(Context&,Args&&...) {}
+template<class... Args> bool preconditionedMultiply(Context&,Args&&...) {return false;}
+}
 #include "backend/Solver/gmres.cpp"
 #include "backend/Solver/ptcsolver.cpp"
 template<class M,class T,class I>

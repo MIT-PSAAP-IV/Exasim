@@ -83,6 +83,7 @@ via the 'common' member of CDiscretization.
 void CGS(cublasHandle_t handle, dstype *V, dstype *H, dstype *temp, Int N, Int m, Int backend,
          const PrecondStageTable* stages = nullptr)
 {
+    EXASIM_PROFILE_SCOPE("krylov.orthogonalization");
     // a registered replacement is only offered by LDG discretizations (see the call sites)
     if (const PrecondStageTable* t = stages; t != nullptr && t->cgs != nullptr) {
         t->cgs(handle, V, H, temp, N, m, backend);
@@ -90,13 +91,13 @@ void CGS(cublasHandle_t handle, dstype *V, dstype *H, dstype *temp, Int N, Int m
     }
     // Zero-owned-entry ranks still join PGEMTV's global coefficient reduction.
     // BLAS requires lda>=1 even when its local row count is zero.
-    PGEMTV(handle, N, m, &one, V, max(Int(1),N), &V[m*N], inc1, &zero, H, inc1, temp, backend);
+    PGEMTV(handle, N, m, &one, V, max(Int(1),N), &V[std::size_t(m)*N], inc1, &zero, H, inc1, temp, backend);
     if (N > 0)
-        PGEMNV(handle, N, m, &minusone, V, N, H, inc1, &one, &V[m*N], inc1, backend);
-    PDOT(handle, N, &V[m*N], inc1, &V[m*N], inc1, &H[m], backend);
+        PGEMNV(handle, N, m, &minusone, V, N, H, inc1, &one, &V[std::size_t(m)*N], inc1, backend);
+    PDOT(handle, N, &V[std::size_t(m)*N], inc1, &V[std::size_t(m)*N], inc1, &H[m], backend);
     H[m] = sqrt(H[m]);
     if (is_finite_bitwise(H[m]) && H[m] > 0)
-        ArrayMultiplyScalar(&V[m*N], one/H[m], N);
+        ArrayMultiplyScalar(&V[std::size_t(m)*N], one/H[m], N);
 }
 
 template <class M>
@@ -152,6 +153,7 @@ void UpdateSolution(cublasHandle_t handle, dstype *x, dstype *y, dstype *H, dsty
 template <class M, class T, class I>
 I CSolver<M, T, I>::gmres(CAssembler<M, T, I>& assembler, CDiscretization &disc, CPreconditioner<M, T, I>& prec, Int backend)
 {
+    EXASIM_PROFILE_SCOPE("krylov.gmres");
     INIT_TIMING;    
     
     Int maxit, nrest, orthogMethod, n1, i, k, j = 0;
@@ -288,19 +290,19 @@ I CSolver<M, T, I>::gmres(CAssembler<M, T, I>& assembler, CDiscretization &disc,
                         
             // compute v[m] = A*v[i]
             START_TIMING;                        
-            assembler.evalMatVecWithNorm(&sys.v[m*N], &sys.v[i*N], sys.u, sys.b, one, backend);
+            assembler.evalMatVecWithNorm(&sys.v[std::size_t(m)*N], &sys.v[std::size_t(i)*N], sys.u, sys.b, one, backend);
             END_TIMING_DISC(0);    
                                                             
             START_TIMING;                                    
             // compute v[m] = P*v[m]
             if (usePolynomial) {
-                prec.ApplyPreconditioner(&sys.v[m*N], sys, disc, backend);   
-                //ApplyComponentNorm(disc, sys.normcu, &sys.v[m*N], disc.res.Ru, ncu, ncu, npe, ne, backend);
-                ApplyPoly(&sys.v[m*N], assembler, disc, prec, sys, sys.q, sys.p, N, backend);
+                prec.ApplyPreconditioner(&sys.v[std::size_t(m)*N], sys, disc, backend);
+                //ApplyComponentNorm(disc, sys.normcu, &sys.v[std::size_t(m)*N], disc.res.Ru, ncu, ncu, npe, ne, backend);
+                ApplyPoly(&sys.v[std::size_t(m)*N], assembler, disc, prec, sys, sys.q, sys.p, N, backend);
             }
             else if (state.RBcurrentdim>=0) {
-                prec.ApplyPreconditioner(&sys.v[m*N], sys, disc, backend);   
-                //ApplyComponentNorm(disc, sys.normcu, &sys.v[m*N], disc.res.Ru, ncu, ncu, npe, ne, backend);
+                prec.ApplyPreconditioner(&sys.v[std::size_t(m)*N], sys, disc, backend);
+                //ApplyComponentNorm(disc, sys.normcu, &sys.v[std::size_t(m)*N], disc.res.Ru, ncu, ncu, npe, ne, backend);
             }
             END_TIMING_DISC(1);    
                                     
@@ -443,6 +445,7 @@ template <class M, class T, class I>
 I CSolver<M, T, I>::gmres(CAssembler<M, T, I>& assembler, CDiscretization &disc, CPreconditioner<M, T, I>& prec, Int N, Int spatialScheme, Int backend,
                         const HdgLdgLinearActionsT<T>* actions)
 {
+    EXASIM_PROFILE_SCOPE("krylov.gmres");
     // NOTE: this variant does its own manual timing via the local begin/end +
     // tm[] below; it does not use the START/END_TIMING macros. A stray
     // INIT_TIMING here declared begin/end under -DTIMING and collided with the
@@ -594,14 +597,26 @@ I CSolver<M, T, I>::gmres(CAssembler<M, T, I>& assembler, CDiscretization &disc,
             // The previous residual sys.r is dead after copying it to v[0].
             // A coupled action may borrow its native-capacity storage here;
             // the current input/output basis columns must remain distinct.
-            product(&sys.v[m*N], &sys.v[i*N]);
+            bool combined = false;
+            if constexpr (std::is_same_v<T,double> && std::is_same_v<I,::Int>) {
+                if (!actions && !usePolynomial && state.RBcurrentdim>=0 && spatialScheme==1 && disc.common.composite) {
+                    auto reference = [&](dstype* out) {
+                        product(out, &sys.v[std::size_t(i)*N]);
+                        apply(out);
+                    };
+                    combined = fieldsplit::preconditionedMultiply(*disc.common.composite,
+                        &sys.v[std::size_t(m)*N], &sys.v[std::size_t(i)*N], N,
+                        disc.res, disc.mesh, disc.tmp, disc.common, backend, reference);
+                }
+            }
+            if (!combined) product(&sys.v[std::size_t(m)*N], &sys.v[std::size_t(i)*N]);
             
 #ifdef HAVE_CUDA
     cudaDeviceSynchronize();
 #endif
     
 #ifdef HAVE_HIP
-    hipDeviceSynchronize();
+    if (!combined) hipDeviceSynchronize();
 #endif
             
             end = chrono::high_resolution_clock::now();   
@@ -611,11 +626,11 @@ I CSolver<M, T, I>::gmres(CAssembler<M, T, I>& assembler, CDiscretization &disc,
             
             // compute v[m] = P*v[m]
             if (usePolynomial) {
-                prec.ApplyPreconditioner(&sys.v[m*N], sys, disc, spatialScheme, backend);   
-                ApplyPoly(&sys.v[m*N], assembler, disc, prec, sys, sys.q, sys.p, N, spatialScheme, backend);
+                prec.ApplyPreconditioner(&sys.v[std::size_t(m)*N], sys, disc, spatialScheme, backend);
+                ApplyPoly(&sys.v[std::size_t(m)*N], assembler, disc, prec, sys, sys.q, sys.p, N, spatialScheme, backend);
             }
-            else if (actions || state.RBcurrentdim>=0) {
-                apply(&sys.v[m*N]);
+            else if (!combined && (actions || state.RBcurrentdim>=0)) {
+                apply(&sys.v[std::size_t(m)*N]);
             }
             
 #ifdef HAVE_CUDA
@@ -623,7 +638,7 @@ I CSolver<M, T, I>::gmres(CAssembler<M, T, I>& assembler, CDiscretization &disc,
 #endif
     
 #ifdef HAVE_HIP
-    hipDeviceSynchronize();
+    if (!combined) hipDeviceSynchronize();
 #endif
             
             end = chrono::high_resolution_clock::now();   
