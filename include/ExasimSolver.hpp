@@ -210,6 +210,8 @@ public:
                                const int ncuext, const int ncuint,
                                const int ibc, const int comperm,
                                const int offset, MPI_Comm comm);
+    // SaveState/RestoreState snapshot and restore the solution fields and the
+    // physical time, so a driver can re-solve the same time step.
     int SaveState(const int modelnumber);
     int RestoreState(const int modelnumber);
     int ClearSavedState(const int modelnumber);
